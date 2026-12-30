@@ -254,7 +254,7 @@ Every catalog follows the same pattern:
 | `[T].[8]` | values of the table's global fields, keyed like a record's (§13) | ✅ |
 | `[T].[5].[R].[F]` | long value of field F: key 0 = sizes, keys 1…n = chunks (§13) | ✅ |
 | `[T].[13]` | set of record ids (§13) | ✅ |
-| `[TO].[7]` | per-table-occurrence record list cache (`D0 hi lo` element, §13) | 🔍 |
+| `[TO].[7]` | per-table-occurrence record list (`D0 hi lo` element): the records last found, their sort order, the current one (§13) | ✅ read |
 | `[node].[16]` | long name split over keys 1…n when it does not fit inline | ✅ |
 
 ## 5. Field definitions ✅
@@ -2115,11 +2115,56 @@ nothing in the file tells the formats of those values: it is read as en-US.
 * `[3].[16].[5].[T]` key 251 (u32) grows when the table's records change,
   about once per transaction or session (1→2→3→4, then +39 for 38 new
   records). BaseCraft adds 1 per save.
-* `[TO].[7]` (TO element `D0 hi lo`): key 0 `01 02`; `.[1]` key 3 = last
-  record id again, an empty node `.[1].[80 0B 80 02 + u32 counter 251]`,
-  key FF empty; `.[2]` key 3 `01 00`. FileMaker refreshes it itself: a file
-  whose cache is stale opens with the right records and FileMaker rewrites
-  it on the next change. BaseCraft leaves it alone.
+* `[TO].[7]` (TO element `D0 hi lo`): what the occurrence last showed. Key 0
+  `01 02`; in `.[1]`:
+  * `.[5]` = the ids of the records found, in the **id-set** form below;
+    empty when every record showed, and also when none was found;
+  * key FF (empty value): every record showed. It is not there when none was
+    found;
+  * key 2 = 1 when they were sorted, 2 when semi-sorted (a record changed
+    since kept its place), 0 or absent when unsorted;
+  * key 3 = the id of the current record, written as in `[T]` key 0
+    (`01 00` or `FF`: none);
+  * key 10 = the last sort order, as in the Sort Records step: a u32 count,
+    then entries. It stays once the records are unsorted. The count's second
+    byte holds the boxes of the Sort Records dialog: `01` = "Keep records in
+    sorted order" is off, `02` = "In ascending order, sort blank records
+    last" is on, `03` = both;
+  * `.[8]` = the order of the sorted records 🔍;
+  * `.[FE]`, key = the table's id: its change counter (key 251 above) when
+    FileMaker wrote the list (`20 FE 80 0B 80 02` + u32, which §2 reads as
+    one 8-byte element).
+
+  `.[2]` holds the last find's requests 🔍: BaseCraft does not read it.
+
+  FileMaker Pro 26.0.1 on a Mac opens a file on this list, an old one too:
+  * a record another program added since is hidden until Show All Records;
+  * a current record deleted since: the first one is current;
+  * it does not sort again but takes the order from `.[8]`: a semi-sorted set
+    stays so, and with the sort field deleted since, the records keep their
+    order ("Sorted"; the dialog shows no order);
+  * it writes the list only when something else in the file changed too, not
+    after a new sort alone.
+
+  BaseCraft opens a file on the list as well (`fmp12::graph::record_list`),
+  but sorts again by key 10 🔸: a semi-sorted set opens sorted, and one sorted
+  by a field deleted since opens unsorted. It does not write the list, except
+  that an occurrence given another table loses it. So a file opens on
+  FileMaker's last list each time, also after a find or Show All Records in
+  BaseCraft, until a record is added or FileMaker saves the file.
+
+  It follows the records found by the **newest-record rule** only: record ids
+  only grow, so no record was added since a set that holds the table's newest
+  one (the highest id in `[T].[13]`). A set without it, as one of no record,
+  may be older than a record added since: every record shows. The sort order
+  and the current record hide nothing, and are followed either way.
+
+  Nothing else seen in the file tells an old list. Its counter in `.[FE]` is
+  the table's in the files FileMaker Pro 26 saved last, but one ahead in one
+  of an older version: a single save by BaseCraft makes the two equal, and a
+  record added in it would be hidden. Sector sequence numbers (§1) do not
+  either: the list often shares a leaf with `[T].[13]`, and a save also
+  stamps a leaf it only moves.
 
 **Id sets** (REC-01 v1.2 §2.3, REC-03a §2.2; also the postings of an
 index): any number of entries, in key order, never overlapping. Each is

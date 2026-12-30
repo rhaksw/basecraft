@@ -1,5 +1,7 @@
 //! Relationship graph: table occurrences (`[3].[17]`) and relationships (`[3].[251]`).
 
+use std::collections::BTreeSet;
+
 use fmstore::relations::SortEntry;
 
 use crate::scripts::{FieldRef, SortOrder};
@@ -417,6 +419,58 @@ pub fn table_occurrences(file: &File) -> Result<Vec<TableOccurrence>, Error> {
             to
         })
         .collect())
+}
+
+/// What a table occurrence last showed in FileMaker (`[TO].[7].[1]`,
+/// FORMAT.md §13). BaseCraft never writes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordList {
+    /// Ids of the found records; none when every record showed, or when
+    /// none was found.
+    pub found: BTreeSet<u32>,
+    /// Id of the current record.
+    pub current: Option<u32>,
+    /// Sorted or semi-sorted (a record changed since kept its place).
+    pub sorted: bool,
+    /// The last sort order: it stays once the records are unsorted.
+    pub sort: Vec<SortKey>,
+    /// "Keep records in sorted order" in the Sort Records dialog.
+    pub keep: bool,
+    /// "In ascending order, sort blank records last" there.
+    pub blank_last: bool,
+}
+
+impl RecordList {
+    /// Whether record `id` shows in a table whose newest record is `newest`.
+    ///
+    /// The newest-record rule: record ids only grow, so no record was added
+    /// since a found set that holds the newest one, and it is followed. A
+    /// found set without it, as one of no record, may be older than a record
+    /// added since, which following it would hide: every record shows.
+    pub fn shows(&self, id: u32, newest: u32) -> bool {
+        !self.found.contains(&newest) || self.found.contains(&id)
+    }
+}
+
+/// The record list of occurrence `to`; `None` when it is damaged or not as
+/// described.
+pub fn record_list(file: &File, to: u32) -> Option<RecordList> {
+    // The occurrence's `D0 hi lo`, as in a reference to it.
+    let node = [&len_to(to)[2..], &[7], &[1]].map(<[u8]>::to_vec);
+    let get = |key: u8| fmstore::tree::lookup(file.bytes(), &node, &[key]).ok();
+    let ids = [&node[..], &[vec![5]]].concat();
+    let ids = crate::save::read_record_set(file.bytes(), &ids).ok()??;
+    // The second byte of the order's count holds the dialog's boxes.
+    let mut sort = get(10)?.unwrap_or_else(|| vec![0; 4]);
+    let boxes = sort.get_mut(1).map_or(0, std::mem::take);
+    Some(RecordList {
+        found: fmstore::postings::set_ids(&ids),
+        current: get(3)?.and_then(|v| fmstore::tables::parse_id_value(&v)),
+        sorted: get(2)?.is_some_and(|v| matches!(v.last(), Some(1 | 2))),
+        sort: parse_sort(&sort)?.0,
+        keep: boxes & 1 == 0,
+        blank_last: boxes & 2 != 0,
+    })
 }
 
 /// Fills an occurrence from its key 2: `02 01 00 | len, 02, path-int base
