@@ -3236,6 +3236,27 @@ fn runs_over_an_objects_faces() {
     assert!((blocks[1].bounds.top - blocks[0].bounds.top - 30.0).abs() < 1e-3);
 }
 
+/// FileMaker Pro 26.0.1 on a Mac: the eleven widths of a style's letters
+/// print as three, condensed, normal and extended.
+#[test]
+fn every_font_stretch() {
+    use fmp12::layouts::face;
+    use fmp12::theme::{Props, Value, prop};
+    let faces = |v| {
+        let own = Props::from([(prop::FONT_STRETCH, Value::Enum(v))]);
+        look::text_faces(&own, &Props::new())
+    };
+    for (values, expected) in [
+        (&[0, 1, 8, 12][..], 0),
+        (&[2, 9, 10, 11], face::EXTEND),
+        (&[3, 4, 5, 6, 7], face::CONDENSE),
+    ] {
+        for v in values {
+            assert_eq!(faces(*v), expected, "{v}");
+        }
+    }
+}
+
 /// LAY-04 v1.8 §2.12.1: lowercase, subscript and a highlight of another
 /// colour set on the object are printed; one of the cases, `.self`'s, when
 /// `.text` sets another; a run's own highlight is yellow.
