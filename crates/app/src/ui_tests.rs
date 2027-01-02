@@ -1646,6 +1646,9 @@ fn records_menu_and_m8_dialogs() {
     assert!(h.query_by_label_contains("occurrence").is_none());
     assert!(h.state().messages.is_empty());
     h.state_mut().close_find();
+    // APP-12 v1.4 §2.8: Replace All left the last record current.
+    let o = h.state().occ().unwrap();
+    assert_eq!(h.state_mut().current.insert(o, 1), Some(3));
     h.run_steps(2);
 
     // Replace Field Contents with serial numbers.
@@ -1669,8 +1672,7 @@ fn records_menu_and_m8_dialogs() {
     h.run_steps(2);
     assert_eq!(invoices(&h, "ClientId"), ["10", "15", "20", "25"]);
 
-    // Duplicate (Ctrl+D): the copy follows the original (the record
-    // Find Next went to).
+    // Duplicate (Ctrl+D): the copy follows the original.
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::D);
     h.run_steps(2);
     assert_eq!(invoices(&h, "ClientId"), ["10", "15", "15", "20", "25"]);
