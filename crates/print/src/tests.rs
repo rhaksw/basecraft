@@ -1962,7 +1962,7 @@ fn p07_name_form_merge_field_stays_literal() {
     let mut db = db(&[("Ada", "Paris", "5")]);
     let text = |id: u64, left: f64, s: &str, flags: Option<u64>| {
         let mut o = obj(id, 61.0, left, None, Some(s));
-        o.bounds.right = left + 150.0;
+        o.bounds.right = left + 250.0;
         o.text_flags = flags;
         o
     };
