@@ -385,6 +385,30 @@ fn rec07_locking_between_windows() {
     assert_eq!(h.db.tables[0].records[1].values[&NAME], "Bob");
 }
 
+/// v1.6 §2.13, X73 to X75: a record committed in another window during a
+/// transaction is not part of it.
+#[test]
+fn a_record_committed_in_another_window_stays() {
+    let mut h = host();
+    let was = h.db.tables[0].records.len();
+    let s = vec![
+        open(),
+        rawp(sid::NEW_WINDOW, &[calc(&h, "\"W2\"")], 0x4002, 1),
+        plain(id::NEW_RECORD),
+        set_field(NAME, "\"w2\""),
+        plain(id::COMMIT),
+        log(&h, "commit2"),
+        rawp(sid::CLOSE_WINDOW, &[], 0, 0),
+        revert(),
+        log(&h, "skipped"),
+        commit(),
+    ];
+    x(&mut h, s);
+    let t = &h.db.tables[0];
+    assert_eq!(t.records.len(), was + 1);
+    assert_eq!(t.records[was].values[&NAME], "w2");
+}
+
 /// v1.2 §2.7: sub-scripts see the block and their error reverts it; a
 /// block left open by Exit Script or Halt Script is reverted; revert on
 /// error is on again in every script (X12).

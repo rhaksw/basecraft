@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use cal01::recalc::{self, Node, Ref, Slots, Why};
+use cal01::recalc::{self, Node, Ref, Seen, Slots, Why};
 use calc::Value;
 use fmp12::schema::{DataType, FieldKind};
 
@@ -124,16 +124,27 @@ impl Plan {
             let refs: Vec<Ref> = (refs.into_iter().flatten())
                 .map(|(table, name)| Ref { table, name })
                 .collect();
-            let mine = refs
-                .iter()
-                .filter(|r| r.table.as_deref().is_none_or(|o| own(o, f)));
-            let mine: Vec<_> = mine.filter_map(|r| t.field_by_name(&r.name)).collect();
+            let fields = |refs: &[Ref]| -> Vec<&crate::Field> {
+                let mine = refs
+                    .iter()
+                    .filter(|r| r.table.as_deref().is_none_or(|o| own(o, f)));
+                mine.filter_map(|r| t.field_by_name(&r.name)).collect()
+            };
+            let mine = fields(&refs);
+            // Those read in a custom function do not enter it again (AE33).
+            let named = f
+                .auto_calc
+                .as_ref()
+                .map(|s| calc::parser::named(s, &custom).0);
+            let named: Vec<Ref> = (named.into_iter().flatten())
+                .map(|(table, name)| Ref { table, name })
+                .collect();
             let reads_self = |s: &String| calc::parser::reads_self(s, &custom);
             let reads_self = f.auto_calc.as_ref().is_some_and(reads_self);
             let elsewhere = |s: &String| calc::parser::reads_elsewhere(s, &custom);
             // A related field is read through the match fields: a change of
             // them changes it too (SCH-03 §2.12, AE04, AE05).
-            let links = refs.iter().filter_map(|r| r.table.as_deref());
+            let links = named.iter().filter_map(|r| r.table.as_deref());
             let links = links.filter(|o| !own(o, f)).filter_map(|o| db.to_named(o));
             let links = links.filter_map(|o| db.link_keys(f.context, o.id));
             let links: Vec<u32> = links.flatten().collect();
@@ -144,7 +155,7 @@ impl Plan {
                 empties: mine.len() == refs.len()
                     && mine.iter().all(|f| f.kind != FieldKind::Summary)
                     && !reads_self,
-                reads: mine.iter().map(|f| f.id).chain(links).collect(),
+                reads: (fields(&named).iter().map(|f| f.id)).chain(links).collect(),
                 refs,
                 keys: lookup.unwrap_or_default(),
             });
@@ -192,6 +203,7 @@ impl Plan {
                     plain: refs_of(plain),
                     keys,
                     elsewhere: calc::parser::reads_elsewhere(src, &custom),
+                    judges: calc::parser::judges_empty(src, &custom),
                     store: f.def.stored(),
                     skip_empty: f.def.store_options().skip_if_refs_empty(),
                     listed_unstored: false,
@@ -232,7 +244,7 @@ impl Plan {
             .filter(|&i| held((0, i)))
             .map(|i| ids[i])
             .collect();
-        let skips = |c: &&recalc::Calc| c.skip_empty && !c.refs.is_empty();
+        let skips = |c: &&recalc::Calc| c.skip_empty && !c.refs.is_empty() && !c.judges;
         let skip = (0..ids.len()).filter_map(|i| {
             let c = m.tables[0].fields[i].calc.as_ref().filter(skips)?;
             Some((ids[i], (c.refs.as_slice().into(), c.elsewhere)))
@@ -346,12 +358,12 @@ impl Slots for Rec<'_> {
             .ok()
     }
 
-    fn eval(&self, f: usize, rep: usize, pending: &[usize]) -> (Value, bool) {
+    fn eval(&self, f: usize, rep: usize, pending: &[usize]) -> (Value, Seen) {
         let Some((src, to, dt)) = self
             .field(f)
             .and_then(|x| Some((x.calc.as_ref()?, x.context, x.data_type)))
         else {
-            return (Value::empty(), false);
+            return (Value::empty(), Seen::default());
         };
         let mut ctx = self.ctx(to, rep, pending);
         // CAL-04 §2.5: a failed formula holds `?`.
@@ -414,7 +426,8 @@ impl Database {
     /// (REC-02 v1.3 §2.4, K01–K06; the stored ones are `cal01::recalc`'s).
     /// Related ones are read from the calculation's own occurrence, as when
     /// it is evaluated. And whether it reads them elsewhere too
-    /// ([`calc::parser::reads_elsewhere`]).
+    /// ([`calc::parser::reads_elsewhere`]). None when the option does not
+    /// apply.
     pub(crate) fn skip_refs(&self, table: u32, field: u32) -> (Arc<[Ref]>, bool) {
         let known = self.plan(table).skip.get(&field).cloned();
         known.unwrap_or_else(|| (Arc::new([]), false))

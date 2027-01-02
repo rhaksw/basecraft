@@ -1301,6 +1301,10 @@ fn a_stored_calculation_follows_what_it_names() {
         db.add_custom_function(&mut file, &spec).unwrap();
     }
     let calc = |n: &str, f: &str| FieldSpec::calculated(n, DataType::Number, f);
+    let mut skips = calc("cS", "same ( 1 )");
+    if let FieldType::Calculated { skip_empty, .. } = &mut skips.field_type {
+        *skip_empty = true;
+    }
     let more = [
         calc("cL", &format!("Lookup ( {price} )")),
         calc("cLN", &format!("LookupNext ( {price} ; Lower )")),
@@ -1308,11 +1312,12 @@ fn a_stored_calculation_follows_what_it_names() {
         calc("cR", "rate ( fn )"),
         calc("cSA", "same ( 1 )"),
         calc("cD", &price),
+        skips,
     ];
     l.extend(add(&mut db, &mut file, lines, &more));
     let stored = |db: &Database, f: u32| db.table(lines).unwrap().field(f).unwrap().def.stored();
     let kept: Vec<bool> = l[3..].iter().map(|f| stored(&db, *f)).collect();
-    assert_eq!(kept, [true, true, true, true, true, false]);
+    assert_eq!(kept, [true, true, true, true, true, false, true]);
     let item = db.new_record(products).unwrap();
     db.set_values(products, item, &[(p[0], "71".into()), (p[1], "10".into())]);
     let r = db.new_record(lines).unwrap();
@@ -1323,7 +1328,9 @@ fn a_stored_calculation_follows_what_it_names() {
         [v(3), v(6), v(8)]
     };
     assert_eq!(read(&db), ["10", "30", "10"]);
-    let first = db.value(lines, r, l[7]).to_text();
+    // `same ( 1 )`: qty was empty at the creation (AE24, AE22).
+    let same = |db: &Database| [7, 9].map(|i| db.value(lines, r, l[i]).to_text());
+    assert_eq!(same(&db), ["1", ""]);
     db.set_values(products, item, &[(p[1], "12".into())]);
     assert_eq!(read(&db), ["10", "30", "12"]);
     db.set_values(lines, r, &[(l[2], "1".into())]);
@@ -1334,5 +1341,53 @@ fn a_stored_calculation_follows_what_it_names() {
     db.set_values(lines, r, &[(l[0], "71".into())]);
     assert_eq!(read(&db), ["12", "48", "12"]);
     // It names no field: what it was at the creation stays.
-    assert_eq!(db.value(lines, r, l[7]).to_text(), first);
+    assert_eq!(same(&db), ["1", ""]);
+}
+
+/// CAL-03 v1.2 §2.3, E01 to E08: with « do not evaluate if all referenced
+/// fields are empty », what counts is what the formula read; `IsEmpty` and
+/// `GetAsBoolean` are always evaluated.
+#[test]
+fn a_formula_that_read_only_empty_fields_is_empty() {
+    let (mut file, mut db, t) = new_file();
+    let text = |n: &str| FieldSpec::new(n, DataType::Text);
+    let q = add(&mut db, &mut file, t, &[text("qa"), text("qb")]);
+    let cases = [
+        ("If ( IsEmpty ( qa ) ; \"none\" ; qa )", "none", "none", "x"),
+        ("GetAsBoolean ( qa )", "0", "0", "0"),
+        ("If ( IsEmpty ( qa ) ; \"none\" ; qb )", "none", "none", "y"),
+        ("If ( qa = \"\" ; \"none\" ; qb )", "", "", "y"),
+        ("If ( qa = \"\" ; \"none\" ; qa )", "", "", "x"),
+        ("qa & \"x\"", "", "", "xx"),
+        ("qa & qb & \"x\"", "yx", "", "xyx"),
+    ];
+    let mut specs = Vec::new();
+    for (i, c) in cases.iter().enumerate() {
+        specs.push(FieldSpec::calculated(&format!("s{i}"), DataType::Text, c.0));
+        specs.push(unstored(&format!("u{i}"), DataType::Text, c.0));
+    }
+    for s in &mut specs {
+        if let FieldType::Calculated { skip_empty, .. } = &mut s.field_type {
+            *skip_empty = true;
+        }
+    }
+    let f = add(&mut db, &mut file, t, &specs);
+    let r = db.new_record(t).unwrap();
+    let check = |db: &Database, want: [&str; 7], when: &str| {
+        for (i, w) in want.into_iter().enumerate() {
+            for (k, kind) in ["stored", "unstored"].into_iter().enumerate() {
+                let v = db.value(t, r, f[2 * i + k]).to_text();
+                assert_eq!(v, w, "{} {kind}, {when}", cases[i].0);
+            }
+        }
+    };
+    check(&db, cases.map(|c| c.2), "new");
+    for (a, b, want, when) in [
+        ("x", "y", cases.map(|c| c.3), "both"),
+        ("", "y", cases.map(|c| c.1), "the second"),
+        ("", "", cases.map(|c| c.2), "none"),
+    ] {
+        db.set_values(t, r, &[(q[0], a.into()), (q[1], b.into())]);
+        check(&db, want, when);
+    }
 }

@@ -3154,7 +3154,8 @@ impl Editor {
         // SCH-03 §2.4: W5 `0020`, « Pas de calcul si toutes les rubriques
         // de la formule sont vides », only on a formula that references a field.
         if let (FieldType::Calculated { skip_empty, .. }, Some(c)) = (&spec.field_type, &main) {
-            if *skip_empty && !c.fields.is_empty() {
+            // (Or calls a custom function, which may read one: AE22.)
+            if *skip_empty && (!c.fields.is_empty() || calc::calls_custom(&c.tokens)) {
                 options[11] |= 0x20;
             } else {
                 options[11] &= !0x20;

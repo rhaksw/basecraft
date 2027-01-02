@@ -2621,16 +2621,18 @@ impl Database {
                 ctx.rep = rep;
                 ctx.of_field = true;
                 ctx.pending = self.later(table, field);
-                let mut skip = false;
+                let (mut skip, mut drops) = (false, false);
                 if f.def.store_options().skip_if_refs_empty() {
                     let (refs, elsewhere) = self.skip_refs(table, field);
+                    drops = !refs.is_empty();
                     skip = ctx.all_empty(&refs);
                     if skip && !elsewhere {
                         return Value::empty();
                     }
                 }
                 let v = calc::evaluate(src, &mut ctx).unwrap_or_else(|_| Value::text("?"));
-                if skip && !ctx.read {
+                // CAL-03 v1.2 §2.3: and when all it read was empty.
+                if !ctx.read.full && (skip || drops && ctx.read.blank) {
                     return Value::empty();
                 }
                 match calc_result(v, f.data_type, &self.locale) {
@@ -4531,7 +4533,7 @@ impl Database {
         };
         let mut ctx = RecordContext::new(self, table, f.context, Some(record), &scope, None);
         let v = calc::evaluate(src, &mut ctx);
-        (!skip || ctx.read).then(|| v.unwrap_or_else(|_| Value::text("?")))
+        (!skip || ctx.read.full).then(|| v.unwrap_or_else(|_| Value::text("?")))
     }
 
     /// Checks a record against its fields' validation options, as FileMaker
@@ -5995,8 +5997,8 @@ struct RecordContext<'a, 'e> {
     /// not evaluate them again. (Along a chain of calculations, twice each
     /// would be twice as long at every one.)
     known: Vec<(cal01::recalc::Ref, Value)>,
-    /// Whether the formula read a field that is not empty.
-    read: bool,
+    /// What the formula read.
+    read: cal01::recalc::Seen,
     /// A calculation field's: the `$$` variables it sets stay set.
     of_field: bool,
     /// A layout object's: it sees what the row [`Windows::drawn`] shows.
@@ -6025,7 +6027,7 @@ impl<'a, 'e> RecordContext<'a, 'e> {
             self_value: scope.self_value.clone(),
             pending: Vec::new(),
             known: Vec::new(),
-            read: false,
+            read: Default::default(),
             of_field: false,
             of_layout: false,
         }
@@ -6091,7 +6093,9 @@ impl<'a, 'e> RecordContext<'a, 'e> {
 impl RecordContext<'_, '_> {
     /// `v`, read by the formula from a field.
     fn note(&mut self, v: Result<Value, calc::EvalError>) -> Result<Value, calc::EvalError> {
-        self.read |= v.as_ref().is_ok_and(|v| !v.is_empty());
+        if let Ok(v) = &v {
+            self.read.note(v.is_empty());
+        }
         v
     }
 
@@ -6266,7 +6270,8 @@ impl calc::Context for RecordContext<'_, '_> {
         if repetition == 0
             && let Some((_, v)) = self.known.iter().find(|(r, _)| same(r))
         {
-            return Ok(v.clone());
+            let v = v.clone();
+            return self.note(Ok(v));
         }
         let v = self.rep_value(table, name, repetition, false);
         self.note(v)
@@ -6291,14 +6296,14 @@ impl calc::Context for RecordContext<'_, '_> {
             let all: Vec<Value> = (1..=repetitions(f))
                 .map(|n| self.db.text_kept(t, self.record, f, n, None))
                 .collect();
-            self.read |= all.iter().any(|v| !v.is_empty());
+            self.read.note(all.iter().all(Value::is_empty));
             return Ok(all);
         }
         let _held = calc::hold(records.len() * (size_of::<usize>() + size_of::<Value>()));
         let all: Vec<Value> = (records.into_iter())
             .map(|r| self.db.text_kept(t, r, f, 1, None))
             .collect();
-        self.read |= all.iter().any(|v| !v.is_empty());
+        self.read.note(all.iter().all(Value::is_empty));
         Ok(all)
     }
 

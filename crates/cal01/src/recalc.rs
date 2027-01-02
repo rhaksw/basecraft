@@ -52,6 +52,29 @@ pub fn references(expr: &Expr, loc: &'static LocaleElements, ctx: &dyn Context) 
     walk(expr, loc, ctx).out
 }
 
+/// Whether `expr`, or a custom function it calls, gives a field to `IsEmpty`
+/// or `GetAsBoolean`: it is evaluated even with every field empty (CAL-03
+/// v1.2 §2.3, E01 to E03).
+pub fn judges_empty(expr: &Expr, loc: &'static LocaleElements, ctx: &dyn Context) -> bool {
+    walk(expr, loc, ctx).judges
+}
+
+/// What a formula read: a field that is not empty, one that is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Seen {
+    pub full: bool,
+    pub blank: bool,
+}
+
+impl Seen {
+    pub fn note(&mut self, empty: bool) {
+        match empty {
+            true => self.blank = true,
+            false => self.full = true,
+        }
+    }
+}
+
 /// Those of [`references`] that the formula names itself, not in the custom
 /// functions it calls: a stored calculation is evaluated again when one of
 /// them is set, and no other (SCH-03 v1.10 §2.15, AE17 to AE24). And of
@@ -87,6 +110,7 @@ fn walk<'a>(expr: &Expr, loc: &'static LocaleElements, ctx: &'a dyn Context) -> 
         fetched: false,
         reads_self: false,
         elsewhere: false,
+        judges: false,
     };
     w.expr(expr);
     w
@@ -105,6 +129,7 @@ struct Walk<'a> {
     fetched: bool,
     reads_self: bool,
     elsewhere: bool,
+    judges: bool,
 }
 
 impl Walk<'_> {
@@ -136,6 +161,8 @@ impl Walk<'_> {
             }
             Expr::Call(name, args) => {
                 self.reads_self |= *name == "Self";
+                self.judges |=
+                    matches!(*name, "IsEmpty" | "GetAsBoolean") && args.iter().any(is_field);
                 const OTHERS: [&str; 5] = [
                     "Last",
                     "Extend",
@@ -216,6 +243,8 @@ pub struct Calc {
     pub keys: Vec<Ref>,
     /// [`reads_elsewhere`].
     pub elsewhere: bool,
+    /// [`judges_empty`].
+    pub judges: bool,
     /// The storage option: false for *Do not store calculation results*.
     pub store: bool,
     /// *Do not evaluate if all referenced fields are empty* (§2.3).
@@ -383,6 +412,7 @@ impl Db {
                 let refs = references(&expr, self.loc, &ctx);
                 let (named, plain) = named(&expr, self.loc, &ctx);
                 let elsewhere = reads_elsewhere(&expr, self.loc, &ctx);
+                let judges = judges_empty(&expr, self.loc, &ctx);
                 let own = |r: &Ref| {
                     r.table
                         .as_deref()
@@ -399,6 +429,7 @@ impl Db {
                     plain,
                     keys: Vec::new(),
                     elsewhere,
+                    judges,
                     store,
                     skip_empty,
                     listed_unstored: false,
@@ -535,7 +566,8 @@ impl Db {
 
     /// Evaluates a calculation at one repetition. With *Do not evaluate if
     /// all referenced fields are empty*, a formula whose references are all
-    /// empty is empty (§2.3); one without any reference is evaluated.
+    /// empty is empty (§2.3), and so is one that read empty fields only
+    /// (v1.2, E04 to E07); one without any reference is evaluated.
     /// 🔸 After a change (S5) it is still evaluated, its result dropped:
     /// that reproduces `$$e` (§2.3), the moment is not established.
     fn compute(
@@ -564,19 +596,16 @@ impl Db {
         let Some(c) = self.calc((t, f)) else {
             return s.empty();
         };
-        // AE22: a stored one that names no field, while its custom functions
-        // read some, is never evaluated.
-        let of = if why == Why::Read { &c.refs } else { &c.named };
-        let skip = c.skip_empty
-            && !c.refs.is_empty()
-            && of
+        let drops = c.skip_empty && !c.refs.is_empty() && !c.judges;
+        let skip = drops
+            && c.refs
                 .iter()
                 .all(|r| s.field(r, rep, pending).is_some_and(|v| s.is_empty(&v)));
         if skip && why != Why::Change && !c.elsewhere {
             return s.empty();
         }
-        let (out, read) = s.eval(f, rep, pending);
-        if skip && !(c.elsewhere && read) {
+        let (out, seen) = s.eval(f, rep, pending);
+        if skip && !(c.elsewhere && seen.full) || drops && seen.blank && !seen.full {
             return s.empty();
         }
         out
@@ -849,7 +878,7 @@ impl Db {
             rec,
             rep: 1,
             pending,
-            read: Cell::new(false),
+            read: Cell::default(),
             extra: None,
         }
     }
@@ -866,9 +895,8 @@ pub trait Slots {
     /// the record (§2.7); `None` when it names no field.
     fn field(&self, r: &Ref, rep: usize, pending: &[usize]) -> Option<Self::Value>;
     /// Calculation `f` evaluated at repetition `rep`: its result, or the
-    /// value a failed formula holds (CAL-04 §2.5); and whether it read a
-    /// value that is not empty.
-    fn eval(&self, f: usize, rep: usize, pending: &[usize]) -> (Self::Value, bool);
+    /// value a failed formula holds (CAL-04 §2.5); and what it read.
+    fn eval(&self, f: usize, rep: usize, pending: &[usize]) -> (Self::Value, Seen);
     /// The value field `f` holds at repetition `rep`.
     fn held(&self, f: usize, rep: usize) -> Self::Value;
     /// Stores the repetitions of calculation `f`.
@@ -899,9 +927,9 @@ impl Slots for Own<'_> {
             .field(r.table.as_deref(), &r.name)
             .ok()
     }
-    fn eval(&self, f: usize, rep: usize, pending: &[usize]) -> (Value, bool) {
+    fn eval(&self, f: usize, rep: usize, pending: &[usize]) -> (Value, Seen) {
         let Some(c) = self.db.calc((self.t, f)) else {
-            return (Value::empty(), false);
+            return (Value::empty(), Seen::default());
         };
         let mut ctx = self.ctx(rep, pending);
         let out = eval(&c.expr, self.db.loc, &mut ctx);
@@ -987,7 +1015,7 @@ struct RecordCtx<'a> {
     /// Stored calculations of this record not yet evaluated: empty.
     pending: &'a [usize],
     /// Whether a field that is not empty was read.
-    read: Cell<bool>,
+    read: Cell<Seen>,
     /// A field being created, resolved (as empty) to detect D01.
     extra: Option<&'a str>,
 }
@@ -1033,7 +1061,9 @@ impl<'a> RecordCtx<'a> {
             return Value::empty();
         }
         let v = self.db.value(x, rec, f, rep, &[]);
-        self.read.set(self.read.get() || !is_empty(&v, self.db.loc));
+        let mut seen = self.read.get();
+        seen.note(is_empty(&v, self.db.loc));
+        self.read.set(seen);
         v
     }
 }

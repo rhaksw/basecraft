@@ -3847,8 +3847,19 @@ impl Engine {
         db.release(table, r);
         db.visit(table, r);
         self.last_visited = Some((table, r));
-        let id = db.table(table).and_then(|t| t.records.get(r));
-        let made = id.map(|x| (table, x.id));
+        let now = db.table(table).and_then(|t| t.records.get(r));
+        // REC-07 v1.6 §2.13: what another window commits during a
+        // transaction stays when it is reverted. 🔸 Its deletions do not.
+        if let Some(t) = self.transaction.as_mut().filter(|t| t.window != me)
+            && let Some((_, kept)) = t.records.iter_mut().find(|x| x.0 == table)
+            && let Some(now) = now
+        {
+            match kept.iter().position(|x| x.id == now.id) {
+                Some(i) => kept[i] = now.clone(),
+                None => kept.push(now.clone()),
+            }
+        }
+        let made = now.map(|x| (table, x.id));
         self.touched(me, made, old.is_none());
         db.windows.made.retain(|m| Some(*m) != made);
     }
@@ -4309,7 +4320,13 @@ impl Engine {
                     return Ok(q);
                 }
                 if host.db().foreign(table).is_none() {
-                    host.db().relookup(table, &found, f.field);
+                    // REC-07 v1.6 §2.12: the free records, then 201.
+                    let (free, held): (Vec<usize>, Vec<usize>) =
+                        (found.iter()).partition(|&&r| self.free(host, table, &[r]).is_ok());
+                    host.db().relookup(table, &free, f.field);
+                    if !held.is_empty() {
+                        return Err(engine::FIELD_DENIED);
+                    }
                     return Ok(Flow::Next);
                 }
                 self.bulk_foreign(host, table, &found, false, |_, host| {

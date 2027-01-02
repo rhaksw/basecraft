@@ -212,6 +212,12 @@ pub fn reads_elsewhere(src: &str, custom: Bodies) -> bool {
     walked(src, custom, cal01::recalc::reads_elsewhere).unwrap_or(false)
 }
 
+/// Whether a stored formula gives a field to `IsEmpty` or `GetAsBoolean`
+/// (see [`cal01::recalc::judges_empty`]).
+pub fn judges_empty(src: &str, custom: Bodies) -> bool {
+    walked(src, custom, cal01::recalc::judges_empty).unwrap_or(false)
+}
+
 /// What `walk` finds in a stored formula; `None` when it does not parse.
 fn walked<T>(
     src: &str,

@@ -364,6 +364,12 @@ pub fn plain_fields(tokens: &[u8]) -> Result<Vec<(u32, u32)>, Error> {
     Ok(fields)
 }
 
+/// Whether a source form calls a custom function.
+pub fn calls_custom(tokens: &[u8]) -> bool {
+    fmformula::decode(tokens, Form::Source)
+        .is_ok_and(|t| t.iter().any(|t| matches!(t, Tok::Custom { .. })))
+}
+
 /// Key 6 of a stored source form (key 5). Scripts keep only key 5 in
 /// memory ([`crate::scripts::Calc`]); the writer derives key 6 with this.
 pub fn compiled(tokens: &[u8]) -> Result<Vec<u8>, CompileError> {

@@ -1585,6 +1585,12 @@ fn script_steps_run_lookups() {
         .insert(name, "Bobby".into());
     assert_eq!(names(&h), ["Bob", "Bob"]);
     let relookup = raw_step(id::RELOOKUP, ito, cid, &[], 0);
+    // REC-07 v1.6 §2.12: a record another window edits keeps its value.
+    let first = h.win.found[0];
+    h.elsewhere = h.db.table(inv).map(|t| t.records[first].id);
+    assert_eq!(e.run_step(&mut h, &relookup).last_error, 201);
+    assert_eq!(names(&h), ["Bob", "Bobby"]);
+    h.elsewhere = None;
     assert_eq!(e.run_step(&mut h, &relookup).last_error, 0);
     assert_eq!(names(&h), ["Bobby", "Bobby"]);
     // Paste without a clipboard: unavailable.

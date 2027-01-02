@@ -1002,7 +1002,18 @@ impl App {
             self.bulk_foreign(table, &found, true, |db| db.relookup(table, &found, f));
             return;
         }
-        d.db.relookup(table, &found, f);
+        // REC-07 v1.6 §2.12: one that another window edits keeps its values.
+        let held = self.held_elsewhere(table, &found);
+        let free: Vec<usize> = (found.iter().copied())
+            .filter(|r| !held.contains(r))
+            .collect();
+        if let Some(d) = self.doc.as_mut() {
+            d.db.relookup(table, &free, f);
+        }
+        if !held.is_empty() {
+            self.messages
+                .push((String::new(), replace_all_skipped(held.len(), 0)));
+        }
         self.dirty = true;
     }
 
