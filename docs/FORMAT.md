@@ -2191,7 +2191,8 @@ nothing in the file tells the formats of those values: it is read as en-US.
   length-prefixed integer before, `01 80` for 128; the reader still takes
   it where it is no key number.)
 * The record node `[T].[5].[R]` is keyed by the same key number: from
-  16 512 on, 3 bytes (`C0 00 00` + (id − 16 512)).
+  16 512 on, 3 bytes (`C0 00 00` + (id − 16 512)); from 2 113 664 on,
+  4 bytes (`E0 00 00 00` + (id − 2 113 664); REC-01 v1.5 §2.2.2).
 * `[T].[13]` = the set of live record ids, in the **id-set** form below.
 * `[3].[16].[5].[T]` key 251 (u32) grows when the table's records change,
   about once per transaction or session (1→2→3→4, then +39 for 38 new
