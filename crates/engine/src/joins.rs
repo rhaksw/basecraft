@@ -126,6 +126,10 @@ impl Target {
         }
     }
 
+    pub(crate) fn is_text(&self) -> bool {
+        self.language.is_some()
+    }
+
     /// `v` as a whole; `None` when empty.
     pub(crate) fn line(&self, v: &Value) -> Option<Line> {
         if v.is_empty() {
@@ -147,11 +151,14 @@ impl Target {
                     .is_some_and(|k| *k != fmstore::index::INVALID_KEY)
             }
         };
-        Some(if read {
-            Line::Value(v.clone())
-        } else {
-            Line::Unread
-        })
+        if !read {
+            return Some(Line::Unread);
+        }
+        // Text is the value it reads as: `007` is the number 7 (SCH-04
+        // §2.4.1, V24, V29).
+        let text = crate::textual(v).then(|| v.to_text());
+        let typed = text.and_then(|s| crate::read_as(&s, self.ty, self.formats));
+        Some(Line::Value(typed.unwrap_or_else(|| v.clone())))
     }
 
     /// [`Self::line`], `None` for one it cannot read too.
@@ -244,7 +251,7 @@ impl Index {
         let mut x = Index::default();
         let target = db.target(t.id, field);
         for r in 0..t.records.len() {
-            x.put(r, &target.lines(&db.open_value(t.id, r, field, 1, None)));
+            x.put(r, &target.lines(&db.match_value(t.id, r, field)));
         }
         x
     }
@@ -311,7 +318,7 @@ impl Ordered {
     /// or dates is compared by its text with each of them.
     fn build(db: &Database, t: &Table, field: u32) -> Option<Self> {
         let target = db.target(t.id, field);
-        let read = |r| target.read(&db.open_value(t.id, r, field, 1, None));
+        let read = |r| target.read(&db.match_value(t.id, r, field));
         let mut v: Vec<(Line, usize)> = (0..t.records.len())
             .filter_map(|r| Some((read(r)?, r)))
             .collect();
@@ -534,7 +541,7 @@ impl Database {
                 if !self.held_in(tb, field, r)
                     || !x.follow(
                         r,
-                        &self.open_value(tb.id, r, field, 1, None),
+                        &self.match_value(tb.id, r, field),
                         &target,
                         tb.records.len(),
                     )
@@ -677,13 +684,29 @@ impl Database {
 }
 
 /// Whether a predicate `left op right` holds, as FileMaker matches
-/// relationships: an empty value matches nothing, except through ×. A
+/// relationships: an empty value on the side it starts `from_left` or not
+/// matches nothing, except through ×; on the other side it is below every
+/// value, and « ≠ » relates it (SCH-04 §2.4.1, V31 to V34; 🔸 with « > » and
+/// « ≥ », the same comparisons the other way round). A
 /// value of several lines is a multi-key: each line is a key (as the
 /// field's index has it), and the predicate holds when one line of the
 /// left holds with one line of the right (each predicate on its own: the
 /// "type-ahead" range `low¶high ≥ x` and `low¶high ≤ x`); « ≠ » when no
 /// line equals another (REL-D1 R8).
-pub(crate) fn joins(op: JoinOp, left: &[Line], right: &[Line]) -> bool {
+pub(crate) fn joins(op: JoinOp, left: &[Line], right: &[Line], from_left: bool) -> bool {
+    let (ours, theirs) = if from_left {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    if theirs.is_empty() && !ours.is_empty() {
+        return match op {
+            JoinOp::NotEqual | JoinOp::Cartesian => true,
+            JoinOp::Less | JoinOp::LessOrEqual => !from_left,
+            JoinOp::Greater | JoinOp::GreaterOrEqual => from_left,
+            JoinOp::Equal | JoinOp::Unknown(_) => false,
+        };
+    }
     let any = |holds: fn(Ordering) -> bool| {
         (left.iter()).any(|l| right.iter().any(|r| l.order(r).is_some_and(holds)))
     };

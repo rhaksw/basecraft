@@ -166,6 +166,21 @@ fn set_field_creates_the_first_related_record() {
     assert_eq!(h.db.table_of(name[0]).unwrap().records.len(), 3);
 }
 
+/// AE03: the match field set where there is no related record makes one with
+/// this side's value; set again, it takes the value given.
+#[test]
+fn the_match_field_set_makes_a_record_of_this_one() {
+    let (mut h, mut e, title, _, tasks) = host();
+    let who = h.db.table(tasks[0]).unwrap().field_by_name("Who").unwrap();
+    let who = who.id;
+    log(&mut e, &mut h, to_record(2));
+    let bob = h.db.table_of(title[0]).unwrap().records.len();
+    let set = log(&mut e, &mut h, set_to(title[0], who, "9"));
+    assert_eq!(e_err(&set), "0");
+    log(&mut e, &mut h, plain(id::COMMIT));
+    assert_eq!(h.db.value(tasks[0], bob, who).to_text(), "2");
+}
+
 /// The error at the start of a [`log`].
 fn e_err(s: &str) -> &str {
     s.split(' ').next().unwrap()

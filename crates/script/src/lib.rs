@@ -5201,7 +5201,8 @@ impl Engine {
     }
 
     /// Stores `v` in field `f`, what the text keeps of the old one keeping
-    /// its formats; the value's place, `None` for a criterion.
+    /// its formats; the value's place, `None` for a criterion and a match
+    /// field left as it is.
     fn put_field(
         &mut self,
         host: &mut dyn Host,
@@ -5250,7 +5251,15 @@ impl Engine {
         }
         let key = engine::rep_key(f.field, f.repetition.max(1) as u32);
         let r = match Self::field_record(host, f) {
-            Err(error::RECORD_MISSING) => self.create_related(host, f, key)?,
+            Err(error::RECORD_MISSING) => {
+                let r = self.create_related(host, f, key)?;
+                // A match field keeps the value that relates the new record
+                // (SCH-03 §2.12, AE03).
+                if host.db().is_match_key(to, f.to, key) {
+                    return Ok(None);
+                }
+                r
+            }
             r => r?.1,
         };
         let db = host.db();

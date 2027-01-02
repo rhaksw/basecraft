@@ -245,6 +245,64 @@ fn relationships_take_the_number() {
     }
 }
 
+/// V24 to V34: the value of the record one starts from is read as the other
+/// side's type. Empty there, it is below every number and « ≠ » relates it;
+/// empty here, it relates nothing.
+#[test]
+fn relationships_of_two_types_and_empty_values() {
+    use fmp12::graph::JoinOp::{Equal, Less, LessOrEqual, NotEqual};
+    let mut f = made(25);
+    let kt = add(&mut f, &FieldSpec::new("kt", DataType::Text));
+    let kn = add(&mut f, &FieldSpec::new("kn", DataType::Number));
+    let (mut file, mut db, t) = f;
+    let u = db.add_table(&mut file, "U").unwrap();
+    let ft = (db.add_field(&mut file, u, &FieldSpec::new("ft", DataType::Text))).unwrap();
+    let fnum = (db.add_field(&mut file, u, &FieldSpec::new("fn", DataType::Number))).unwrap();
+    let a = db
+        .occurrences
+        .iter()
+        .find(|o| o.base_table == t)
+        .unwrap()
+        .id;
+    let mut made = |name: &str, (l, op, r)| {
+        let b = db.add_occurrence(&mut file, u, name).unwrap();
+        let mut rel = RelationshipSpec::equal(a, l, b, r);
+        rel.predicates[0].op = op;
+        db.add_relationship(&mut file, &rel).unwrap();
+        b
+    };
+    let text = made("text", (kt, Equal, fnum));
+    let number = made("number", (kn, Equal, ft));
+    let other = [("ne", NotEqual), ("lt", Less), ("le", LessOrEqual)];
+    let other = other.map(|(n, op)| made(n, (kn, op, fnum)));
+    for (x, y) in [("007", "7"), ("1,5", "1,50"), ("1,50", "5"), ("", "")] {
+        let r = db.new_record(t).unwrap();
+        db.set_values(t, r, &[(kt, x.into()), (kn, y.into())]);
+        let r = db.new_record(u).unwrap();
+        db.set_values(u, r, &[(ft, x.into()), (fnum, y.into())]);
+    }
+    // (More than once: read, then through the index.)
+    for _ in 0..3 {
+        let from = |db: &Database, b| [0, 1, 2, 3].map(|r| db.related(a, r, b));
+        let back = |db: &Database, b| [0, 1, 2, 3].map(|r| db.related(b, r, a));
+        // `1,5` and `1,50` are the number 1.5; `007` is 7.
+        assert_eq!(from(&db, text), [vec![0], vec![1], vec![1], vec![]]);
+        // The number 7 is not the text `007`, nor `1,50` the text `1,5`.
+        assert_eq!(from(&db, number), [vec![], vec![2], vec![], vec![]]);
+        assert_eq!(back(&db, text), [vec![], vec![2], vec![], vec![]]);
+        assert_eq!(back(&db, number), [vec![0], vec![1], vec![1], vec![]]);
+        // Numbers 7, 1.5, 5 and none.
+        let [ne, lt, le] = other;
+        let all = [vec![1, 2, 3], vec![0, 2, 3], vec![0, 1, 3], vec![]];
+        assert_eq!((from(&db, ne), back(&db, ne)), (all.clone(), all));
+        assert_eq!(from(&db, lt), [vec![], vec![0, 2], vec![0], vec![]]);
+        assert_eq!(back(&db, lt), [vec![1, 2, 3], vec![3], vec![1, 3], vec![]]);
+        assert_eq!(from(&db, le), [vec![0], vec![0, 1, 2], vec![0, 2], vec![]]);
+        let back = back(&db, le);
+        assert_eq!(back, [vec![0, 1, 2, 3], vec![1, 3], vec![1, 2, 3], vec![]]);
+    }
+}
+
 /// Exports and Find/Replace have the text.
 #[test]
 fn copies_have_the_text() {

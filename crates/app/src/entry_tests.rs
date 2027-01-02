@@ -4256,6 +4256,39 @@ fn a_list_shows_each_second_value() {
     }
 }
 
+/// AE02: in a portal's empty last row, what is typed into the match field makes
+/// the line, which keeps the bill's own number.
+#[test]
+fn a_match_field_typed_in_a_new_line_keeps_the_bills() {
+    for typed_in in ["9", "91"] {
+        let mut app = bills(2, 1, 3);
+        let d = app.doc.as_mut().unwrap();
+        let lines = d.db.tables.iter().find(|t| t.name == "Lines").unwrap();
+        let key = lines.field_by_name("BillId").unwrap().id;
+        let objects = &mut d.layouts[app.layout].objects;
+        let o = objects.iter_mut().find(|o| o.id == 111).unwrap();
+        o.field.as_mut().unwrap().1 = u64::from(key);
+        let mut h = run(app);
+        enter(&mut h, 111, 1);
+        for c in typed_in.chars() {
+            typed(&mut h, &c.to_string());
+        }
+        assert_eq!(editor(&h).as_deref(), Some(typed_in));
+        key_tab(&mut h);
+        assert_eq!(values(&h, "Lines", "BillId"), ["1", "1"]);
+        // A line there already takes what is typed.
+        enter(&mut h, 111, 1);
+        retype(&mut h, "2");
+        key_tab(&mut h);
+        assert_eq!(values(&h, "Lines", "BillId"), ["1", "2"]);
+    }
+}
+
+fn key_tab(h: &mut Harness<'_, App>) {
+    key(h, Key::Tab);
+    h.run_steps(3);
+}
+
 /// A list showing only its second field: the field shows the value it holds,
 /// the list the second one's, and a pick stores the first one's.
 #[test]

@@ -813,7 +813,8 @@ fn matched(
 }
 
 /// REL-D1 R4, R5, R8, R13: which records a relationship finds (T06, T07,
-/// T10, T12, T13, T15 to T17, T39, T40).
+/// T10, T12, T13, T15 to T17, T39, T40), but for the empty values there, which
+/// FileMaker relates with « ≠ » (SCH-04 V32).
 #[test]
 fn match_fields_compare_as_the_target_reads_them() {
     use JoinOp::{Equal, Greater, GreaterOrEqual, Less, NotEqual};
@@ -829,7 +830,7 @@ fn match_fields_compare_as_the_target_reads_them() {
             NotEqual,
             ((number, en), &numbers),
             (number, "5"),
-            &[1, 2, 4],
+            &[0, 1, 2, 4],
         ),
         (NotEqual, ((number, en), &numbers), (number, "abc"), &[]),
         (Equal, ((number, en), &numbers), (number, "abc"), &[]),
@@ -865,7 +866,12 @@ fn match_fields_compare_as_the_target_reads_them() {
             &[3],
         ),
         (NotEqual, ((text, en), &["1", "", "3"]), (text, "\r"), &[]),
-        (NotEqual, ((text, en), &["1", "", "3"]), (text, "1"), &[2]),
+        (
+            NotEqual,
+            ((text, en), &["1", "", "3"]),
+            (text, "1"),
+            &[1, 2],
+        ),
         (
             Less,
             ((number, en), &["3", "12", "25"]),

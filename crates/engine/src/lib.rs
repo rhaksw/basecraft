@@ -566,6 +566,9 @@ pub struct Typed {
     /// The auto-enter calculations and lookups of its record before it was
     /// first set and after it was last ([`Database::revert_typed`]).
     followed: Option<(BTreeMap<u32, String>, BTreeMap<u32, String>)>,
+    /// The value it takes when it is left, whatever was typed
+    /// ([`Database::keep_match`]).
+    kept: Option<String>,
 }
 
 /// SCH-05 v1.4 (X13): this file's name and every open file's windows as
@@ -3776,6 +3779,8 @@ impl Database {
     pub fn set_typed(&mut self, at: (u32, usize, u32), v: String) {
         let (table, record, key) = at;
         let id = self.typed_at(table, record, key);
+        let kept = self.typed.get_mut(&id).and_then(|x| x.kept.take());
+        let v = kept.unwrap_or(v);
         // A field emptied is seen as such by the calculations that read it
         // only from its former value.
         let was = self.typed.get(&id).filter(|x| x.now);
@@ -3891,15 +3896,19 @@ impl Database {
                 ids.any(|i| dirty.contains(i) && !(how == Enter::Relookup && set.contains(i)))
             };
             let imported = set.contains(&f.id);
-            let over = matches!(how, Enter::Imported | Enter::Updated) && f.def.auto_overwrite();
-            // `Self` is the value imported.
+            // `Self` is the value typed, set or imported.
             let hit_self = imported && a.reads_self;
+            let over = f.def.auto_overwrite()
+                && (matches!(how, Enter::Imported | Enter::Updated)
+                    || how == Enter::Set && hit_self);
             let calc = f.auto_calc.is_some()
                 && (!imported || over || how == Enter::Copied)
                 && match how {
                     Enter::New => f.def.auto_stamp().is_none() && !self.takes_visited(table, &f),
+                    // (Typed over, one that reads `Self` is evaluated again:
+                    // SCH-03 §2.12, AE06, AE07.)
                     Enter::Set | Enter::Relookup => {
-                        hit(&a.reads) && (f.def.auto_overwrite() || was.is_none())
+                        over || hit(&a.reads) && (f.def.auto_overwrite() || was.is_none())
                     }
                     Enter::Imported => {
                         (hit(&a.reads) || hit_self) && !self.takes_visited(table, &f)
@@ -5087,6 +5096,39 @@ impl Database {
         Some(r)
     }
 
+    /// What a relationship finds `field` of record `r` by: while it is typed
+    /// in, its value from before, so that a portal's row stays until the field
+    /// is left.
+    pub(crate) fn match_value(&self, table: u32, r: usize, field: u32) -> Value {
+        if !self.typed.is_empty()
+            && let Some(x) = self.typed.get(&self.typed_at(table, r, field))
+            && x.now
+            && let Some(f) = self.table(table).and_then(|t| t.field(field))
+        {
+            return typed_in(&x.was, f.data_type, &self.locale);
+        }
+        self.open_value(table, r, field, 1, None)
+    }
+
+    /// Whether `field` is one that [`Self::new_related_record`] fills.
+    pub fn is_match_key(&self, from: u32, to: u32, field: u32) -> bool {
+        self.creates_related(from, to).is_some_and(|rel| {
+            let forward = rel.left == from;
+            rel.predicates.iter().any(|p| {
+                let theirs = if forward { p.right_field } else { p.left_field };
+                p.op == fmp12::graph::JoinOp::Equal && theirs == field
+            })
+        })
+    }
+
+    /// The typing in value `at` (table, record, key) made its record, and
+    /// it is a match field: `v`, the value from the other side, is what it
+    /// has once left (SCH-03 §2.12, AE02).
+    pub fn keep_match(&mut self, at: (u32, usize, u32), v: String) {
+        let at = self.typed_at(at.0, at.1, at.2);
+        self.typed.entry(at).or_default().kept = Some(v);
+    }
+
     /// Drops record `record` of `table`, just made: the table's last one.
     pub fn drop_new(&mut self, table: u32, record: usize) {
         if self.foreign(table).is_some() {
@@ -5193,6 +5235,17 @@ impl Database {
                 .map_or_else(Value::empty, |x| typed_in(v, x.data_type, &self.locale)),
             None => self.value(ta.id, r, f),
         };
+        // To a text, a number or a date goes as it is stored: `1,50` is not
+        // `1,5` (SCH-04 §2.4.1, V27, V28).
+        let sent = |r: usize, f: u32, to: &joins::Target| {
+            let v = key(r, f);
+            let as_stored = to.is_text() && !v.is_empty() && !textual(&v);
+            let held = ta.held_globals.get(&f).or_else(|| ta.raw(r, f));
+            match held.filter(|s| as_stored && !s.is_empty()) {
+                Some(s) => Value::text(s.clone()),
+                None => v,
+            }
+        };
         let targets: Vec<_> = (rel.predicates.iter())
             .map(|p| self.targets((ta.id, tb.id), fields(p)))
             .collect();
@@ -5203,7 +5256,7 @@ impl Database {
                     if always(p) {
                         return Some(Vec::new());
                     }
-                    let mut lines = t.0.lines(&key(r, fields(p).0));
+                    let mut lines = t.0.lines(&sent(r, fields(p).0, &t.0));
                     lines.retain(|l| *l != Line::Unread);
                     // An empty or unread key matches nothing (except
                     // through ×), « ≠ » included.
@@ -5251,7 +5304,7 @@ impl Database {
         // cannot are taken out at the end.
         let lines = |j: usize, k: usize| {
             let f = fields(&rel.predicates[k]).1;
-            targets[k].1.lines(&self.open_value(tb.id, j, f, 1, None))
+            targets[k].1.lines(&self.match_value(tb.id, j, f))
         };
         let fits = |j: usize| {
             // The other side's values once per candidate.
@@ -5282,7 +5335,7 @@ impl Database {
                     } else {
                         (&*vb, &vals[k])
                     };
-                    joins(p.op, l, r)
+                    joins(p.op, l, r, forward)
                 })
             };
             match some {
@@ -5634,6 +5687,26 @@ fn calc_result(v: Value, dt: DataType, loc: &fmp12::schema::Locale) -> Value {
     }
 }
 
+/// Text `raw` read as a number, date, time or timestamp in the formats `el`.
+fn read_as(raw: &str, dt: DataType, el: calc::Locale) -> Option<Value> {
+    let ctx = || calc::value::cal_ctx(el);
+    let seconds = calc::value::seconds;
+    match dt {
+        DataType::Number => {
+            let _file = calc::value::LocaleScope::enter(el);
+            Value::text(raw).to_num().map(Value::Number)
+        }
+        DataType::Date => cal15::text::parse_date(raw, &ctx()).map(|(d, _)| Value::Date(d)),
+        DataType::Time => {
+            cal15::text::parse_time(raw, &ctx()).map(|(us, _)| Value::Time(seconds(us)))
+        }
+        DataType::Timestamp => {
+            cal15::text::parse_timestamp(raw, &ctx()).map(|us| Value::Timestamp(seconds(us)))
+        }
+        _ => None,
+    }
+}
+
 pub fn typed_in(raw: &str, dt: DataType, loc: &fmp12::schema::Locale) -> Value {
     // Date-order byte 6–255 (LAY-03 v1.12 V68): a timestamp stored as its
     // time alone (` 1:45 PM`) reads as that time on 1/1/0001; one stored
@@ -5655,23 +5728,7 @@ pub fn typed_in(raw: &str, dt: DataType, loc: &fmp12::schema::Locale) -> Value {
     // (`fmstore::index::typed_keys`): `1.5e3` is 153 where the comma is the
     // decimal separator, `2:30 PM` no time in a file of 24 hours.
     let el = format::elements(loc);
-    let ctx = || calc::value::cal_ctx(el);
-    let seconds = calc::value::seconds;
-    let own = match dt {
-        DataType::Number => {
-            let _file = calc::value::LocaleScope::enter(el);
-            Value::text(raw).to_num().map(Value::Number)
-        }
-        DataType::Date => cal15::text::parse_date(raw, &ctx()).map(|(d, _)| Value::Date(d)),
-        DataType::Time => {
-            cal15::text::parse_time(raw, &ctx()).map(|(us, _)| Value::Time(seconds(us)))
-        }
-        DataType::Timestamp => {
-            cal15::text::parse_timestamp(raw, &ctx()).map(|us| Value::Timestamp(seconds(us)))
-        }
-        _ => None,
-    };
-    if let Some(v) = own {
+    if let Some(v) = read_as(raw, dt, el) {
         return v;
     }
     match dt {

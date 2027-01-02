@@ -229,6 +229,18 @@ fn o56_o57_auto_enter_calculations_on_a_duplicate() {
     assert_eq!(is[9..11], [id(&db, c), id(&db, r)]);
 }
 
+/// AE06, AE07: typed over, a calculation on `Self` that replaces the value
+/// is evaluated on what was typed; one that does not leaves it.
+#[test]
+fn ae06_ae07_a_calculation_on_what_is_typed() {
+    let (mut db, t, f) = du(&[]);
+    let r = db.new_record(t).unwrap();
+    for i in [5, 6] {
+        db.set_values(t, r, &[(f[i], "  abc ".into())]);
+    }
+    assert_eq!([5, 6].map(|i| raw(&db, t, r, f[i])), ["abc", "  abc "]);
+}
+
 /// O58 to O60: `Nom` emptied, set again, and the duplicate in between.
 #[test]
 fn o58_o60_the_referenced_field_becomes_empty() {

@@ -6254,7 +6254,16 @@ fn new_portal_row(
     }
     let nr = doc.db.new_related_record(from, record, to, true)?;
     let t = doc.db.table_of(to)?.id;
+    // A match field keeps the value that relates the new record.
+    let key = doc.db.is_match_key(from, to, field).then(|| {
+        let v = doc.db.table(t).and_then(|x| x.raw(nr, field).cloned());
+        v.unwrap_or_default()
+    });
     doc.db.set_values(t, nr, &[(field, s.clone())]);
+    if let Some(v) = key {
+        note_modified(ui.ctx(), &mut doc.db, (t, nr, field), v.clone());
+        doc.db.keep_match((t, nr, field), v);
+    }
     records::note_line(ui.ctx(), &doc.db, (t, nr), None);
     // The new row's field (as `draw_field` names it), the cursor after the text.
     let row = row_key(Some(record), from, (t, to, Some(nr)));
