@@ -2320,10 +2320,8 @@ impl Runtime {
         saved: Option<u32>,
         stored: Option<&Vec<scripts::StoredRequest>>,
         reqs: &[Request],
-        found: usize,
     ) -> Result<(), RecordError> {
         use crate::savedfinds as sf;
-        let found = u32::try_from(found).unwrap_or(u32::MAX);
         let saved = match saved {
             Some(id) => sf::read_finds(&self.file, sf::ADMIN)?.saved.remove(&id),
             None => None,
@@ -2331,7 +2329,7 @@ impl Runtime {
         let id = match saved {
             Some(f) => {
                 let name = f.name.as_deref();
-                sf::record_find(&mut self.file, &f.requests, found, name, self.storage)?
+                sf::record_find(&mut self.file, &f.requests, name, self.storage)?
             }
             None => {
                 let stored = match (stored, self.context_occurrence()) {
@@ -2344,7 +2342,7 @@ impl Runtime {
                 if sf::normalize(&stored).is_empty() {
                     return Ok(());
                 }
-                sf::record_find(&mut self.file, &stored, found, None, self.storage)?
+                sf::record_find(&mut self.file, &stored, None, self.storage)?
             }
         };
         self.find_session.shown(id);
@@ -2468,16 +2466,12 @@ impl Runtime {
                     EXTEND_FOUND_SET => Scope::Extend(&f.records),
                     _ => Scope::New,
                 };
-                let found = match fmfind::find(&st, &reqs, scope, today) {
-                    Ok(ids) => {
-                        let c = ids.len();
-                        f.replace(ids);
-                        c
-                    }
+                match fmfind::find(&st, &reqs, scope, today) {
+                    Ok(ids) => f.replace(ids),
                     Err(e) => return Ok(find_code(&e)),
-                };
+                }
                 if step.code == PERFORM_FIND {
-                    self.remember_find(saved, step.requests.as_ref(), &reqs, found)?;
+                    self.remember_find(saved, step.requests.as_ref(), &reqs)?;
                 }
             }
         }
