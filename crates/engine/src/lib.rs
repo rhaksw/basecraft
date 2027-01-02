@@ -1942,7 +1942,8 @@ impl Database {
     /// names it, it has the content the container says, and it lies in a
     /// folder the user agreed to. One that can't be deleted stays. Returns
     /// whether a container went.
-    // ponytail: a deleted table's files stay (not observed).
+    // A deleted table's files stay, by choice (GAPS 93): FileMaker deletes them
+    // (REC-08 v1.12 §2.5.3).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn delete_unused_container_files(
         &mut self,
