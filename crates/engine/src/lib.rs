@@ -7033,6 +7033,7 @@ pub(crate) mod tests {
             container_dir: None,
             container_folders: Vec::new(),
             open_folders: OpenFolders::default(),
+            dropped_containers: Vec::new(),
             encrypted_at_rest: false,
             pictures: BTreeMap::new(),
             saved: Default::default(),

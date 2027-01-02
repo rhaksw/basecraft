@@ -218,6 +218,7 @@ fn db(people: &[(&str, &str, &str)]) -> Database {
         container_dir: None,
         container_folders: Vec::new(),
         open_folders: Default::default(),
+        dropped_containers: Vec::new(),
         encrypted_at_rest: false,
         pictures: Default::default(),
         saved: Default::default(),
