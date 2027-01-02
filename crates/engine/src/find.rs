@@ -556,6 +556,50 @@ pub fn sort_stored(
     sort_in(db, t.id, from, found, keys, blanks_last);
 }
 
+/// The order of `found`, records of occurrence `to` sorted by `l.sort`, as
+/// FileMaker stores it with the list (FORMAT.md §13): by their keys. `None`
+/// when the keys of such a sort are not known.
+pub fn stored_order(
+    db: &Database,
+    to: u32,
+    found: &[usize],
+    l: &fmp12::graph::RecordList,
+) -> Option<fmp12::graph::RecordOrder> {
+    use fmfind::Table;
+    use fmp12::scripts::SortOrder;
+    let t = db.table_of(to).filter(|t| !db.limits_view(t.id))?;
+    let tbl = Tbl { db, table: t.id };
+    let by = |k: &fmp12::graph::SortKey| {
+        let f = t.field(k.field).filter(|_| k.to == to)?;
+        let down = match k.order {
+            SortOrder::Ascending => false,
+            SortOrder::Descending => true,
+            _ => return None,
+        };
+        let name = f.id.to_string();
+        let lang = match u16::try_from(k.language).ok()? {
+            0 => tbl.field(&name)?.1,
+            l => Language::from_w3(l)?,
+        };
+        let ty = crate::export::store_type(f.data_type);
+        let plain = f.data_type != DataType::Container && k.summary.is_none();
+        plain.then_some((name, (ty, lang), down))
+    };
+    let by: Vec<_> = l.sort.iter().map(by).collect::<Option<_>>()?;
+    let mut order = Vec::new();
+    for r in found {
+        let mut keys = Vec::new();
+        for (name, of, down) in &by {
+            let text = tbl.value(*r as RecordId, name);
+            let k = fmstore::index::sorted_key(&text, *of, tbl.locale(), *down, l.blank_last);
+            keys.push(k?);
+        }
+        order.push((t.records.get(*r)?.id, keys));
+    }
+    order.sort_unstable_by_key(|(id, _)| *id);
+    (!by.is_empty()).then_some(order)
+}
+
 /// `keys`: the field (or [`related_key`]) of each, whose name is set here.
 fn sort_in(
     db: &Database,

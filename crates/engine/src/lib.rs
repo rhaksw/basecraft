@@ -44,7 +44,7 @@ pub enum Refusal {
 pub use find::Scope as FindScope;
 pub use find::{
     Found, Request, SortedBy, find, find_from, find_in, omit, quick_find, related_key, show_all,
-    show_omitted, sort, sort_from, sort_stored,
+    show_omitted, sort, sort_from, sort_stored, stored_order,
 };
 pub use fmfind;
 pub use fmp12::containers::Stored;

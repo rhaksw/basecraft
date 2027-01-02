@@ -12,8 +12,8 @@ use common::Tally;
 use fmstore::fields::{DataType, NewField};
 use fmstore::header::Header;
 use fmstore::index::{
-    EMPTY_KEY, INVALID_KEY, Index, Lang, Sub, build_index, index_lines, read_index, typed_keys,
-    verify_index,
+    EMPTY_KEY, INVALID_KEY, Index, Lang, Sub, build_index, index_lines, read_index, sorted_key,
+    typed_keys, verify_index,
 };
 use fmstore::options::{IndexLang, Options};
 use fmstore::record::Record;
@@ -510,4 +510,74 @@ fn rec04_upkeep() {
         || format!("{cleared:02X?}"),
     );
     t.report("REC-04 upkeep");
+}
+
+/// The keys of sorted record lists (FORMAT.md §13), stored by FileMaker Pro
+/// 26.0.1 (US formats) for records sorted in ascending and descending order.
+#[test]
+fn sorted_list_keys() {
+    use DataType::{Date, Number, Text, Time, Timestamp};
+    let key = |v: &str, ty, down, blank_last| {
+        let of = (ty, Lang::English);
+        sorted_key(v, of, fmlocale::en_us(), down, blank_last)
+    };
+    for (ty, v, up, down) in [
+        // (From the first word on.)
+        (
+            Text,
+            "(home)",
+            "01 12 D3 13 8E 13 5F 12 6B 03 00 00 00",
+            "FE ED 2C EC 71 EC A0 ED 94 FC FF FF FF FF FF",
+        ),
+        (Number, "0", "80 00", "80 00"),
+        (Number, "-3", "7F FE BF", "80 01 40"),
+        (Number, "1.5", "80 01 26", "7F FE D9 FF"),
+        (Number, "1,234.5", "80 04 23 45 60", "7F FB DC BA 9F"),
+        (
+            Number,
+            "-1e10",
+            "7F F4 DE EE EE EE EE EF",
+            "80 0B 21 11 11 11 11 10",
+        ),
+        (Number, "abc", "FE FF", "01 00 FF FF"),
+        (Date, "1/1/2027", "9F AC 41 80 00", "60 53 BE 80 00"),
+        (Date, "abc", "FE FF", "01 00 FF FF"),
+        (Time, "0:00:10", "80 00 00 80 02 21", "7F FF FF 7F FD DE FF"),
+        (
+            Time,
+            "-0:00:10",
+            "80 00 00 7F FD DE FF",
+            "7F FF FF 80 02 21",
+        ),
+        (
+            Time,
+            "10:20:30.5",
+            "80 00 00 80 05 48 34 16",
+            "7F FF FF 7F FA B7 CB E9 FF",
+        ),
+        (
+            Timestamp,
+            "1/1/2027 0:00:10",
+            "9F AC 41 80 02 21",
+            "60 53 BE 7F FD DE FF",
+        ),
+        (
+            Timestamp,
+            "12/31/2026 23:59:59.5",
+            "9F AB 1F 80 05 97 4A A6",
+            "60 54 E0 7F FA 68 B5 59 FF",
+        ),
+    ] {
+        assert_eq!(key(v, ty, false, false), Some(h(up)), "{v}");
+        assert_eq!(key(v, ty, true, false), Some(h(down)), "{v}");
+    }
+    // Empty values, first or last.
+    for ty in [Text, Number, Date, Time, Timestamp] {
+        assert_eq!(key("", ty, false, false), Some(h("01")));
+        assert_eq!(key("", ty, true, false), Some(h("FE FF FF")));
+        for down in [false, true] {
+            assert_eq!(key("", ty, down, true), Some(h("FE FF FF")));
+        }
+    }
+    assert_eq!(key("abc", Number, true, true), Some(h("FE FF")));
 }

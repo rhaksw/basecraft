@@ -1,7 +1,7 @@
 //! A file opens as FileMaker left it (FORMAT.md §13): the records last
 //! found, still sorted, on the same current record; every record once
 //! another program changed one. [`leave`] writes the list FileMaker leaves.
-//! A file changed here opens where it was left, too, its records unsorted.
+//! A file changed here opens where it was left, too.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -22,11 +22,17 @@ const CITY: u32 = 7;
 
 /// P1 to P6 (records 1 to 6), of the cities F to A.
 fn people() -> Vec<u8> {
+    people_in(engine::fmfind::Language::English)
+}
+
+/// The same, with the cities in language `lang`.
+fn people_in(lang: engine::fmfind::Language) -> Vec<u8> {
     let mut file = fmp12::File::from_bytes(new_file("People").unwrap()).unwrap();
     let mut db = Database::load(&file).unwrap();
     let t = db.tables[0].id;
     for (id, n) in [(NAME, "Name"), (CITY, "City")] {
-        let f = FieldSpec::new(n, DataType::Text);
+        let mut f = FieldSpec::new(n, DataType::Text);
+        f.index_language = lang.w3().map(u32::from);
         assert_eq!(db.add_field(&mut file, t, &f).unwrap(), id);
     }
     let others = db.edit_schema(&mut file, |ed| ed.add_occurrence(t, "Others"));
@@ -565,39 +571,99 @@ fn a_record_not_saved_is_in_no_list() {
     assert_eq!(shown(&mut app, PEOPLE), "P1* P2 P3 P4 P5 Q6 unsorted");
 }
 
-/// The list is the one FileMaker writes for records that are not sorted,
-/// the last sort order included; nothing stays of a sorted one's.
-#[test]
-fn the_list_is_written_as_unsorted() {
-    let (mut f, _) = two_layouts();
-    leave(&mut f, PEOPLE, &[2, 3, 5], true, 3);
-    put(&mut f, PEOPLE, vec![(vec![vec![8]], vec![0; 8])]);
+/// `file`, its records 2, 3 and 5 left `sorted` by City and on 3, as it is
+/// after a change that closing it here wrote.
+fn closed(file: &[u8], sorted: bool, boxes: u8, change: fn(&mut App)) -> Vec<u8> {
+    let mut f = file.to_vec();
+    leave(&mut f, PEOPLE, &[2, 3, 5], sorted, 3);
+    let mut order = by_city(PEOPLE);
+    order[1] = boxes;
+    // (With the place of a record not found any more.)
+    let gone = vec![vec![8], vec![1], vec![1, 2], vec![6]];
+    put(
+        &mut f,
+        PEOPLE,
+        vec![(vec![vec![10]], order), (gone, vec![])],
+    );
     let (p, mut app) = on_disk("list", &f);
-    assert_eq!(shown(&mut app, PEOPLE), "P5 P3* P2 sorted");
+    let want = ["P2 P3* P5 unsorted", "P5 P3* P2 sorted"][usize::from(sorted)];
+    assert_eq!(shown(&mut app, PEOPLE), want);
     change(&mut app);
     app.close_file();
-    let now = std::fs::read(&p).unwrap();
-    assert_eq!(opened(&now), "P2 P3* P5 unsorted");
+    std::fs::read(&p).unwrap()
+}
 
-    // (A new file comes with FileMaker's list of every record.)
-    let mut like = people();
-    let list = |f: &[u8]| fmstore::tree::scan_under(f, &node(PEOPLE)).unwrap();
-    let old = list(&like).into_iter().map(|(k, _)| (k, None)).collect();
-    fmstore::update::commit(&mut like, &old, Default::default()).unwrap();
-    let mut items = vec![
-        (vec![vec![3]], fmp12::save::counter_value(3)),
-        (vec![vec![10]], by_city(PEOPLE)),
-        (vec![vec![240]], vec![0; 4]),
-        (
-            vec![vec![254], TABLE.to_vec()],
-            counter(&now).to_be_bytes().to_vec(),
-        ),
-    ];
-    for (k, v) in fmstore::index::set_entries(&[2, 3, 5].into()) {
-        items.push((vec![vec![5], k], v));
+/// The list is the one FileMaker writes, with the order of sorted records
+/// and, in any case, the last sort order; nothing stays of the one before.
+#[test]
+fn the_list_is_written_as_filemaker_does() {
+    for (sorted, want) in [(false, "P2 P3* P5 unsorted"), (true, "P5 P3* P2 sorted")] {
+        let now = closed(&people(), sorted, 0, change);
+        assert_eq!(opened(&now), want);
+
+        // (A new file comes with FileMaker's list of every record.)
+        let mut like = people();
+        let list = |f: &[u8]| fmstore::tree::scan_under(f, &node(PEOPLE)).unwrap();
+        let old = list(&like).into_iter().map(|(k, _)| (k, None)).collect();
+        fmstore::update::commit(&mut like, &old, Default::default()).unwrap();
+        let mut items = vec![
+            (vec![vec![3]], fmp12::save::counter_value(3)),
+            (vec![vec![10]], by_city(PEOPLE)),
+            (vec![vec![240]], vec![0; 4]),
+            (
+                vec![vec![254], TABLE.to_vec()],
+                counter(&now).to_be_bytes().to_vec(),
+            ),
+        ];
+        for (k, v) in fmstore::index::set_entries(&[2, 3, 5].into()) {
+            items.push((vec![vec![5], k], v));
+        }
+        if sorted {
+            items.push((vec![vec![2]], vec![1]));
+            items.push((vec![vec![8], vec![0]], vec![0, 0, 0, 0, 0, 0, 0, 3]));
+            // The keys of B, D and E.
+            for (weight, id) in [([0x12, 0x25], 5), ([0x12, 0x50], 3), ([0x12, 0x6B], 2)] {
+                let key = [&[1], &weight[..], &[0, 0]].concat();
+                items.push((vec![vec![8], vec![1], key, vec![id]], vec![]));
+            }
+        }
+        put(&mut like, PEOPLE, items);
+        assert_eq!(list(&now), list(&like));
     }
-    put(&mut like, PEOPLE, items);
-    assert_eq!(list(&now), list(&like));
+}
+
+/// A sort made by a script is kept as well.
+#[test]
+fn a_scripts_sort_is_kept() {
+    let (p, app) = on_disk("script", &people());
+    let mut h = harness_for(app);
+    crate::sort_tests::script_sort(&mut h, PEOPLE, CITY, SortOrder::Ascending, false);
+    change(h.state_mut());
+    h.state_mut().close_file();
+    drop(h);
+    let mut app = open_path(&p);
+    assert!(shown(&mut app, PEOPLE).ends_with(" sorted"));
+    assert_eq!(app.found[&Occ(PEOPLE)], [5, 4, 3, 2, 1, 0]);
+}
+
+/// Without an order that holds, or whose keys are known, they open unsorted.
+#[test]
+fn an_order_that_does_not_hold_is_not_written() {
+    use engine::fmfind::Language::Hungarian;
+    // "Keep records in sorted order" is off, and P5 moved to the city Z.
+    let moved = |app: &mut App| {
+        let db = &mut app.doc.as_mut().unwrap().db;
+        db.set_values(db.tables[0].id, 4, &[(CITY, "Z".into())]);
+        app.dirty = true;
+        app.stale_sorts.insert(Occ(PEOPLE));
+        app.keep_sorts();
+        assert_eq!(shown(app, PEOPLE), "P5 P3* P2 sorted");
+    };
+    let now = closed(&people(), true, 1, moved);
+    assert_eq!(opened(&now), "P2 P3* P5 unsorted");
+    // The keys of a sort in Hungarian are not known.
+    let now = closed(&people_in(Hungarian), true, 0, change);
+    assert_eq!(opened(&now), "P2 P3* P5 unsorted");
 }
 
 /// The layout named by File Options' "Switch to layout" still opens.

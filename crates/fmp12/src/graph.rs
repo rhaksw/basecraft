@@ -1,6 +1,6 @@
 //! Relationship graph: table occurrences (`[3].[17]`) and relationships (`[3].[251]`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fmstore::relations::SortEntry;
 use fmstore::tree::{Item, ItemKey, lookup, scan_under, scan_under_each};
@@ -504,18 +504,57 @@ pub fn record_lists(file: &File, of: &[(u32, u32)]) -> BTreeMap<u32, RecordList>
         .collect()
 }
 
+/// The order of a sorted list's records: each one's id and its key for every
+/// field of the sort ([`fmstore::index::sorted_key`]).
+pub type RecordOrder = Vec<(u32, Vec<Vec<u8>>)>;
+
+/// The entries of `order`, as they stand in `.[8]`: a tree with a level of
+/// nodes for each field of the sort. A key leads to the next field's node, the
+/// last field's to the records.
+fn order_entries(order: &RecordOrder) -> Vec<(Vec<Vec<u8>>, Vec<u8>)> {
+    let count = (order.len() as u64).to_be_bytes().to_vec();
+    let mut out = vec![(vec![vec![0]], count)];
+    let mut nodes = BTreeMap::new();
+    let mut records: BTreeMap<_, BTreeSet<u32>> = BTreeMap::new();
+    let mut last = 1;
+    for (id, keys) in order {
+        let Some((key, before)) = keys.split_last() else {
+            continue;
+        };
+        let mut node = 1;
+        for k in before {
+            node = *nodes.entry((node, k)).or_insert_with(|| {
+                last += 1;
+                let next = crate::save::counter_value(last);
+                out.push((vec![path_elem(node), k.clone()], next));
+                let from = crate::save::counter_value(node);
+                let above = [&from[..], &[k.len() as u8], k].concat();
+                out.push((vec![path_elem(last), vec![255]], above));
+                last
+            });
+        }
+        records.entry((node, key)).or_default().insert(*id);
+    }
+    for ((node, key), ids) in records {
+        for (k, v) in fmstore::postings::set_entries(&ids) {
+            out.push((vec![path_elem(node), key.clone(), k], v));
+        }
+    }
+    out
+}
+
 /// Writes `l` as what occurrence `to` last showed, in place of the list
 /// there, as FileMaker does when a file closes. `l.sorted` and `l.old` are
-/// not read: the list is as new as `file`, and its records are not sorted.
-/// (FileMaker finds none in a sorted list without their order, `.[8]`.) The
-/// last sort order stays.
-pub fn write_record_list(file: &mut Vec<u8>, to: u32, l: &RecordList) -> Result<(), UpdateError> {
-    // First what is there goes: [`commit`] declares only missing nodes.
+/// not read: the list is as new as `file`, and its records are sorted when
+/// `order` has them. (FileMaker finds none in a sorted list without their
+/// order.) The last sort order stays.
+pub fn write_record_list(
+    file: &mut Vec<u8>,
+    to: u32,
+    l: &RecordList,
+    order: &RecordOrder,
+) -> Result<(), UpdateError> {
     let node = list_node(to);
-    let old = scan_under(file, &node)?;
-    let old = old.into_iter().map(|(k, _)| (k, None)).collect();
-    commit(file, &old, Layout::default())?;
-
     let mut new = Changes::new();
     let mut put = |path: Vec<Vec<u8>>, v| new.insert(ItemKey::value(path), Some(v));
     let at = |k: u8| [&node[..], &[vec![k]]].concat();
@@ -532,6 +571,12 @@ pub fn write_record_list(file: &mut Vec<u8>, to: u32, l: &RecordList) -> Result<
     for (k, v) in fmstore::postings::set_entries(&ids) {
         put([at(5), vec![k]].concat(), v);
     }
+    if !order.is_empty() {
+        put(at(2), vec![1]);
+        for (path, v) in order_entries(order) {
+            put([at(8), path].concat(), v);
+        }
+    }
     if !l.sort.is_empty() {
         let mut sort = sort_bytes(&l.sort);
         if let Some(boxes) = sort.get_mut(1) {
@@ -543,6 +588,24 @@ pub fn write_record_list(file: &mut Vec<u8>, to: u32, l: &RecordList) -> Result<
     let table = [vec![3], vec![16], vec![5], path_elem(l.table)];
     if let Some(now) = lookup(file, &table, &[251])? {
         put(list_counter(to, l.table), now);
+    }
+    // The nodes of its values, each once (they come in order).
+    let mut nodes = Vec::new();
+    let mut last: &[Vec<u8>] = &[];
+    for path in new.keys().map(ItemKey::path) {
+        let known = last.iter().zip(path).take_while(|(a, b)| a == b).count();
+        let more = known.max(node.len() - 1) + 1..=path.len();
+        nodes.extend(more.filter_map(|n| Some(ItemKey::marker(path.get(..n)?.to_vec()))));
+        last = path;
+    }
+    new.extend(nodes.into_iter().map(|n| (n, Some(Vec::new()))));
+    // Of what is there, only what differs is written.
+    for (k, v) in scan_under(file, &node)? {
+        if new.get(&k) == Some(&Some(v)) {
+            new.remove(&k);
+        } else {
+            new.entry(k).or_insert(None);
+        }
     }
     commit(file, &new, Layout::default())?;
     Ok(())
@@ -711,6 +774,75 @@ mod tests {
             assert_eq!((keys.len(), rest.len()), (1, 0), "{h}");
             assert_eq!(sort_bytes(&keys), b, "{h}");
         }
+    }
+
+    /// The order that FileMaker Pro 26 stored of six records sorted by two
+    /// texts, the first in descending order; 1 and 6 have the same there.
+    #[test]
+    fn a_sorted_lists_order_is_a_tree() {
+        let (b, none) = ("feeddaffffffff", "feffff");
+        let (a, e, c) = ("feedf0ffffffff", "feed94fffffeecffff", "feedc2ffffffff");
+        let (rose, elan) = ("0113da138e1410126b0000", "01126b1330120f136d00000113010101");
+        let (ash, oak) = ("01120f141012d30000", "01138e120f131e0000");
+        let records = [
+            (b, rose),
+            (none, elan),
+            (a, "01"),
+            (e, ash),
+            (c, oak),
+            (b, oak),
+        ];
+        let order = (1..)
+            .zip(records)
+            .map(|(id, (x, y))| (id, vec![hex(x), hex(y)]));
+        let mut want = vec![(vec![vec![0]], vec![0, 0, 0, 0, 0, 0, 0, 6])];
+        for (node, k) in (2..).zip([b, none, a, e, c]) {
+            let above = [vec![1, 1, k.len() as u8 / 2], hex(k)].concat();
+            want.push((vec![vec![1], hex(k)], vec![1, node]));
+            want.push((vec![vec![node], vec![255]], above));
+        }
+        let ids = [
+            (2, rose, 1),
+            (2, oak, 6),
+            (3, elan, 2),
+            (4, "01", 3),
+            (5, ash, 4),
+            (6, oak, 5),
+        ];
+        want.extend(ids.map(|(node, k, id)| (vec![vec![node], hex(k), vec![id]], vec![])));
+        let of = |v: Vec<_>| BTreeMap::from_iter(v);
+        assert_eq!(of(order_entries(&order.collect())), of(want));
+
+        // From 128 on a node's number is a key number.
+        let order = (1..=127).map(|n: u8| (u32::from(n), vec![vec![n], vec![1]]));
+        let got = of(order_entries(&order.collect()));
+        assert_eq!(got[&vec![vec![1], vec![126]]], [1, 127]);
+        assert_eq!(got[&vec![vec![1], vec![127]]], [2, 128, 0]);
+        assert_eq!(got[&vec![vec![128, 0], vec![255]]], [1, 1, 1, 127]);
+    }
+
+    /// A list written again leaves the file as it is, and of a sorted one
+    /// written as unsorted no order stays.
+    #[test]
+    fn a_list_is_written_over_the_one_before() {
+        let mut file = crate::schema_edit::new_file("Lists").unwrap();
+        let of = [1, 2].into();
+        let l = RecordList {
+            table: 129,
+            found: fmstore::postings::grid_set(&of),
+            current: Some(2),
+            sort: vec![SortKey::new(129, 6, SortOrder::Ascending)],
+            ..Default::default()
+        };
+        let sorted = vec![(1, vec![vec![2]]), (2, vec![vec![1]])];
+        let order = [list_node(129).to_vec(), vec![vec![8]]].concat();
+        write_record_list(&mut file, 129, &l, &sorted).unwrap();
+        assert!(!scan_under(&file, &order).unwrap().is_empty());
+        let once = file.clone();
+        write_record_list(&mut file, 129, &l, &sorted).unwrap();
+        assert!(file == once);
+        write_record_list(&mut file, 129, &l, &Vec::new()).unwrap();
+        assert_eq!(scan_under(&file, &order).unwrap(), []);
     }
 
     #[test]

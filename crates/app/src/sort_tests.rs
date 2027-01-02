@@ -102,7 +102,13 @@ fn rows(h: &mut Harness<'_, App>) -> String {
     all.join(" ")
 }
 
-fn script_sort(h: &mut Harness<'_, App>, to: u32, field: u32, order: SortOrder, dialog: bool) {
+pub(crate) fn script_sort(
+    h: &mut Harness<'_, App>,
+    to: u32,
+    field: u32,
+    order: SortOrder,
+    dialog: bool,
+) {
     let of = FieldRef {
         to,
         field,
