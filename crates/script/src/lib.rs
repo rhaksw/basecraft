@@ -1712,8 +1712,9 @@ pub struct Engine {
     /// [`Host::set_clipboard`]); Paste uses it when the host has none.
     pub clipboard: Option<String>,
     /// The text [`Self::clipboard`] holds for a container that was copied:
-    /// its file's name, not to be pasted over another container's file.
-    container_copied: Option<String>,
+    /// its file's name, and the file, pasted whole into another one (`None`:
+    /// it could not be read).
+    container_copied: Option<(String, Option<Value>)>,
     /// Open Transaction: the records as they were before it.
     transaction: Option<Transaction>,
     /// Runs started so far ([`Run::id`]).

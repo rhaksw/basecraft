@@ -372,32 +372,40 @@ fn insert_from_index_refuses_fields_without_an_index() {
     assert_eq!(one(&mut h, &index(NAME)), 102);
 }
 
-/// A container's file is not lost to a text: its name copied, pasted over
-/// another, cut, or joined to a calculated result.
+/// SCR-12 v1.7 §2.9 (CT01 to CT08): a container's file is cut, copied, pasted
+/// over another and cleared whole, with the option or without. It is not
+/// joined to a calculated result.
 #[test]
-fn text_steps_leave_the_file_of_a_container() {
+fn a_container_is_cut_and_pasted_whole() {
     let mut h = album();
     let mut e = Engine::new(vec![]);
     let select = fmp12::scripts::opt::SELECT;
     let edit = |sid, f, o| raw_step(sid, T, f, &[], o);
     let mut last = |h: &mut TestHost, s: Step| e.run_step(h, &s).last_error;
     for o in [0, select] {
-        assert_eq!(last(&mut h, edit(sid::CUT, PIC, o)), 3);
-        assert_eq!(held(&h, 0, PIC), "a.png");
+        // To the other container and back.
+        for (from, to) in [(PIC, PIC2), (PIC2, PIC)] {
+            assert_eq!(last(&mut h, edit(sid::CUT, from, o)), 0);
+            assert_eq!(held(&h, 0, from), "");
+            assert_eq!(last(&mut h, edit(id::PASTE, to, o)), 0);
+            assert_eq!(held(&h, 0, to), "a.png");
+        }
     }
-    assert_eq!(last(&mut h, edit(sid::CLEAR, PIC, 0)), 0);
-    assert_eq!(held(&h, 0, PIC), "a.png");
     let join = raw_step(id::INSERT_CALCULATED_RESULT, T, PIC, &[c("\"x\"")], 0);
     assert_eq!(last(&mut h, join), 3);
     assert_eq!(held(&h, 0, PIC), "a.png");
     assert_eq!(last(&mut h, edit(sid::COPY, PIC, select)), 0);
     h.win.current = 1;
-    assert_eq!(last(&mut h, edit(id::PASTE, PIC2, select)), 3);
-    assert_eq!(held(&h, 1, PIC2), "b.png");
-    // Its name goes in a text, and Clear with the option empties it.
+    assert_eq!(last(&mut h, edit(id::PASTE, PIC2, select)), 0);
+    let copy = h.db.value(T, 1, PIC2);
+    assert!(
+        matches!(&copy, Value::Container(c) if (&c.name[..], &c.data[..]) == ("a.png", b"a.png"))
+    );
+    assert_eq!(held(&h, 0, PIC), "a.png");
+    // Its name goes in a text, and Clear empties it.
     assert_eq!(last(&mut h, edit(id::PASTE, NAME, select)), 0);
     assert_eq!(held(&h, 1, NAME), "a.png");
-    assert_eq!(last(&mut h, edit(sid::CLEAR, PIC2, select)), 0);
+    assert_eq!(last(&mut h, edit(sid::CLEAR, PIC2, 0)), 0);
     assert_eq!(held(&h, 1, PIC2), "");
 }
 

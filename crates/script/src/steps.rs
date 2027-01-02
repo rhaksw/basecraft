@@ -1769,17 +1769,23 @@ impl Engine {
         } else if crate::off_layout(host, f) {
             return Err(error::FIELD_MISSING);
         }
-        // 🔸 Only the text of a container, its file's name, can be copied yet
-        // (SCR-D6 R16): Cut would lose the file, and so would pasting the
-        // name of one over another. ponytail: carry the file as well.
+        // SCR-12 v1.7 §2.9: a container is cut, copied and pasted whole, with
+        // or without « select entire contents ».
         let container = host.window().mode != Mode::Find && crate::is_container(host, f);
-        let copied = matches!(op, Edit::Paste(t) if self.container_copied.as_deref() == Some(t));
-        if container && (op == Edit::Cut || copied) {
-            return Err(error::UNAVAILABLE);
-        }
         let stored = self
             .shown_field_value(host, f)
             .ok_or(error::RECORD_MISSING)?;
+        let whole = container.then(|| container_value(host, f)).flatten();
+        let pasted = match (op, &self.container_copied) {
+            (Edit::Paste(t), Some((name, v))) if container && t == name => Some(v.clone()),
+            _ => None,
+        };
+        // A file that can't be read would be lost.
+        if container && op == Edit::Cut && whole.is_none() && !stored.is_empty()
+            || pasted == Some(None)
+        {
+            return Err(error::UNAVAILABLE);
+        }
         // What its edit box holds is copied, and pasted into.
         let v = Self::edit_text(host, f, &stored);
         let len = u32::try_from(v.chars().count()).unwrap_or(u32::MAX);
@@ -1788,12 +1794,11 @@ impl Engine {
             let (at, n) = w.selection;
             (at as u32 + 1, n as u32)
         });
-        // A container is one content: pasted over, never joined to a text.
-        let all = s.options & bit::SELECT != 0 || container && matches!(op, Edit::Paste(_));
+        let all = s.options & bit::SELECT != 0 || container;
         let sel = editsteps::target(all, active.filter(|_| !container), len);
         let e = editsteps::edit(&v, sel, op);
         if let Some(c) = e.copied {
-            self.container_copied = (container && !c.is_empty()).then(|| c.clone());
+            self.container_copied = (container && !c.is_empty()).then(|| (c.clone(), whole));
             self.clipboard = Some(c.clone());
             host.set_clipboard(c);
         }
@@ -1820,8 +1825,11 @@ impl Engine {
             _ => fmstore::undo::Action::Paste,
         };
         let sels = Some((zero(sel), zero(e.selection)));
-        let text = self.retyped(host, f, &text)?;
-        self.edit_field(host, f, Value::text(text), action, sels)
+        let v = match pasted.flatten() {
+            Some(v) => v,
+            None => Value::text(self.retyped(host, f, &text)?),
+        };
+        self.edit_field(host, f, v, action, sels)
     }
 
     /// Copy Record (`all` = Copy All Records, the same order, one record
@@ -2236,6 +2244,14 @@ pub fn mailto(p: &[String; 5]) -> String {
         return format!("mailto:{to}");
     }
     format!("mailto:{to}?{}", q.join("&"))
+}
+
+/// The file, or the reference to one, that container `f` of the current
+/// record holds; `None` for a text, nothing, or a file that can't be read.
+fn container_value(host: &mut dyn Host, f: FieldRef) -> Option<Value> {
+    let (t, r) = Engine::field_record(host, f).ok()?;
+    let v = (host.db()).value_rep(t, r, f.field, f.repetition.max(1).into());
+    matches!(&v, Value::Container(c) if !c.data.is_empty() || !c.path.is_empty()).then_some(v)
 }
 
 /// Percent-encodes a `mailto:` part.
