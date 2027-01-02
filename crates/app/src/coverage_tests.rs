@@ -12,7 +12,7 @@ const CONTROLS: &str = include_str!("../../../docs/reference/control_styles.txt"
 const ERRORS: &str = include_str!("../../../docs/reference/error_codes.txt");
 
 /// Error codes of `ERRORS` some crate raises ([`error_code_coverage`]).
-const RAISED: usize = 100;
+const RAISED: usize = 101;
 
 /// The figures README.md and PROGRESS.md publish, counted in the documents
 /// and data they come from.
