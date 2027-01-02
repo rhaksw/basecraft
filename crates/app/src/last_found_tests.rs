@@ -1,7 +1,7 @@
 //! A file opens as FileMaker left it (FORMAT.md §13): the records last
 //! found, still sorted, on the same current record; every record once
-//! BaseCraft changed one. BaseCraft never writes FileMaker's list:
-//! [`leave`] does, for FileMaker.
+//! another program changed one. [`leave`] writes the list FileMaker leaves.
+//! A file changed here opens where it was left, too, its records unsorted.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -462,4 +462,199 @@ fn another_table_drops_the_list() {
     app.commit_manage_database(&dlg).unwrap();
     assert_eq!(shown(&mut app, OTHERS), "unsorted");
     assert!(app.kept_sorts.is_empty());
+}
+
+/// `file` on disk, in a folder of its own, and opened.
+fn on_disk(test: &str, file: &[u8]) -> (std::path::PathBuf, App) {
+    let dir = format!("bc_last_found_{test}_{}", std::process::id());
+    let dir = std::env::temp_dir().join(dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("People.fmp12");
+    std::fs::write(&p, file).unwrap();
+    (p.clone(), open_path(&p))
+}
+
+fn open_path(p: &std::path::Path) -> App {
+    let mut app = App::default();
+    app.open_path(p);
+    assert!(app.error.is_none() && !app.dirty);
+    app
+}
+
+/// A change that the file is written for: P6 is now called Q6.
+fn change(app: &mut App) {
+    let db = &mut app.doc.as_mut().unwrap().db;
+    let t = db.tables[0].id;
+    db.set_values(t, 5, &[(NAME, "Q6".into())]);
+    app.dirty = true;
+}
+
+/// The window goes to Others and finds P2, P4 and P5 there, on P4.
+fn find_others(app: &mut App) {
+    app.go_to_layout(1);
+    app.found.insert(Occ(OTHERS), vec![1, 3, 4]);
+    app.current.insert(Occ(OTHERS), 1);
+}
+
+/// The file closes; BaseCraft quits; a Mac's Quit, which ends it at once
+/// when all is saved.
+const CLOSE: [fn(&mut App); 3] = [
+    App::close_file,
+    |a| {
+        assert!(a.quit());
+        eframe::App::on_exit(a);
+    },
+    |a| {
+        a.flush();
+        assert!(!a.dirty);
+        eframe::App::on_exit(a);
+    },
+];
+
+/// A file changed here opens on the layout it was left on, on the records
+/// found there and the same one of them.
+#[test]
+fn a_changed_file_opens_where_it_was_left() {
+    let (f, _) = two_layouts();
+    for close in CLOSE {
+        let (p, mut app) = on_disk("left", &f);
+        assert_eq!(shown(&mut app, PEOPLE), "P1* P2 P3 P4 P5 P6 unsorted");
+        app.current.insert(Occ(PEOPLE), 2);
+        find_others(&mut app);
+        change(&mut app);
+        close(&mut app);
+        drop(app);
+        let mut app = open_path(&p);
+        assert_eq!(app.layout, 1);
+        assert_eq!(shown(&mut app, OTHERS), "P2 P4* P5 unsorted");
+        assert_eq!(shown(&mut app, PEOPLE), "P1 P2 P3* P4 P5 Q6 unsorted");
+    }
+}
+
+/// One that was only looked at stays as it was, to the byte.
+#[test]
+fn a_file_only_looked_at_stays_as_it_was() {
+    let (f, _) = two_layouts();
+    for close in CLOSE {
+        let (p, mut app) = on_disk("seen", &f);
+        find_others(&mut app);
+        close(&mut app);
+        drop(app);
+        assert!(std::fs::read(&p).unwrap() == f);
+    }
+}
+
+/// With a change not saved nothing is kept: the list would name a record
+/// that the file does not hold.
+#[test]
+fn a_record_not_saved_is_in_no_list() {
+    let (f, _) = two_layouts();
+    let (p, mut app) = on_disk("unsaved", &f);
+    change(&mut app);
+    app.flush();
+    assert!(!app.dirty);
+    find_others(&mut app);
+    let db = &mut app.doc.as_mut().unwrap().db;
+    db.new_record(db.tables[0].id);
+    app.dirty = true;
+    eframe::App::on_exit(&mut app);
+    drop(app);
+    let mut app = open_path(&p);
+    assert_eq!(app.layout, 0);
+    assert_eq!(shown(&mut app, PEOPLE), "P1* P2 P3 P4 P5 Q6 unsorted");
+}
+
+/// The list is the one FileMaker writes for records that are not sorted,
+/// the last sort order included; nothing stays of a sorted one's.
+#[test]
+fn the_list_is_written_as_unsorted() {
+    let (mut f, _) = two_layouts();
+    leave(&mut f, PEOPLE, &[2, 3, 5], true, 3);
+    put(&mut f, PEOPLE, vec![(vec![vec![8]], vec![0; 8])]);
+    let (p, mut app) = on_disk("list", &f);
+    assert_eq!(shown(&mut app, PEOPLE), "P5 P3* P2 sorted");
+    change(&mut app);
+    app.close_file();
+    let now = std::fs::read(&p).unwrap();
+    assert_eq!(opened(&now), "P2 P3* P5 unsorted");
+
+    // (A new file comes with FileMaker's list of every record.)
+    let mut like = people();
+    let list = |f: &[u8]| fmstore::tree::scan_under(f, &node(PEOPLE)).unwrap();
+    let old = list(&like).into_iter().map(|(k, _)| (k, None)).collect();
+    fmstore::update::commit(&mut like, &old, Default::default()).unwrap();
+    let mut items = vec![
+        (vec![vec![3]], fmp12::save::counter_value(3)),
+        (vec![vec![10]], by_city(PEOPLE)),
+        (vec![vec![240]], vec![0; 4]),
+        (
+            vec![vec![254], TABLE.to_vec()],
+            counter(&now).to_be_bytes().to_vec(),
+        ),
+    ];
+    for (k, v) in fmstore::index::set_entries(&[2, 3, 5].into()) {
+        items.push((vec![vec![5], k], v));
+    }
+    put(&mut like, PEOPLE, items);
+    assert_eq!(list(&now), list(&like));
+}
+
+/// The layout named by File Options' "Switch to layout" still opens.
+#[test]
+fn the_layout_to_switch_to_still_opens() {
+    use fmstore::file_options::{read_file_options, write_file_options};
+    let (mut f, _) = two_layouts();
+    let first = open(&f).doc.unwrap().layouts[0].id;
+    let mut o = read_file_options(&f).unwrap().unwrap_or_default();
+    o.flags.switch_layout = true;
+    o.open_layout = Some(first);
+    write_file_options(&mut f, &o, Default::default()).unwrap();
+    let (p, mut app) = on_disk("switch", &f);
+    find_others(&mut app);
+    change(&mut app);
+    app.close_file();
+    let mut app = open_path(&p);
+    assert_eq!(app.layout, 0);
+    assert_eq!(shown(&mut app, OTHERS), "P2 P4* P5 unsorted");
+}
+
+/// Not kept for an account that may not change the layout.
+#[test]
+fn an_account_that_may_not_change_the_layout_leaves_no_trace() {
+    let (f, _) = two_layouts();
+    let (p, mut app) = on_disk("account", &f);
+    find_others(&mut app);
+    change(&mut app);
+    app.flush();
+    let was = std::fs::read(&p).unwrap();
+    restrict(&mut app, |_| {});
+    app.close_file();
+    assert!(
+        fmstore::tree::scan_under(&was, &node(OTHERS))
+            .unwrap()
+            .is_empty()
+    );
+    let mut app = open_path(&p);
+    assert_eq!(app.layout, 0);
+    assert_eq!(shown(&mut app, OTHERS), "P1* P2 P3 P4 P5 Q6 unsorted");
+}
+
+/// Of several windows, the one in front counts.
+#[test]
+fn the_front_window_is_kept() {
+    let (f, _) = two_layouts();
+    let (p, app) = on_disk("front", &f);
+    let mut h = harness_for(app);
+    h.run_steps(3);
+    h.state_mut().new_window();
+    h.run_steps(3);
+    find_others(h.state_mut());
+    change(h.state_mut());
+    h.run_steps(3);
+    h.state_mut().close_file();
+    drop(h);
+    let mut app = open_path(&p);
+    assert_eq!(app.layout, 1);
+    assert_eq!(shown(&mut app, OTHERS), "P2 P4* P5 unsorted");
 }

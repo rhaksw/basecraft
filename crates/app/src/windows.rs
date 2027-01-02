@@ -1047,6 +1047,7 @@ impl App {
             self.ask_close = true;
             return;
         }
+        self.keep_place();
         self.close_now();
     }
 

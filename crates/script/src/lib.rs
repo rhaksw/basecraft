@@ -223,7 +223,7 @@ pub struct Window {
     /// says one per layout and only saw layouts of different occurrences:
     /// layouts of one occurrence share theirs.
     pub saved: BTreeMap<u32, Arc<FoundState>>,
-    /// What FileMaker left the other occurrences on (FORMAT.md §13), until
+    /// What the other occurrences were left on (FORMAT.md §13), until
     /// the window shows them ([`FoundState::left`]). A copy of the window
     /// shares it.
     pub left_on: Arc<BTreeMap<u32, Arc<RecordList>>>,
@@ -247,10 +247,9 @@ pub struct FoundState {
 }
 
 impl FoundState {
-    /// What FileMaker left occurrence `to` on: the records found, still
-    /// sorted, on the same current one. Every record when none of them is
-    /// there, or once the table changed: BaseCraft does not write the list,
-    /// and would open on it for ever.
+    /// What occurrence `to` was left on: the records found, still sorted, on
+    /// the same current one. Every record when none of them is there, or once
+    /// the table changed after that: a record added since would be hidden.
     pub fn left(db: &Database, to: u32, l: &RecordList) -> Option<FoundState> {
         let t = db.table_of(to).filter(|t| t.id == l.table)?;
         let id = |r: usize| t.records[r].id;
@@ -382,8 +381,7 @@ impl Window {
         }
     }
 
-    /// What FileMaker left occurrence `to` on, the first time the window
-    /// shows it.
+    /// What occurrence `to` was left on, the first time the window shows it.
     pub fn take_left(&mut self, to: u32) -> Option<Arc<RecordList>> {
         // Looked at first: the copies of the window share the map.
         self.left_on.get(&to)?;

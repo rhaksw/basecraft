@@ -262,7 +262,7 @@ Every catalog follows the same pattern:
 | `[T].[8]` | values of the table's global fields, keyed like a record's (§13) | ✅ |
 | `[T].[5].[R].[F]` | long value of field F: key 0 = sizes, keys 1…n = chunks (§13) | ✅ |
 | `[T].[13]` | set of record ids (§13) | ✅ |
-| `[TO].[7]` | per-table-occurrence record list (`D0 hi lo` element): the records last found, their sort order, the current one (§13) | ✅ read |
+| `[TO].[7]` | per-table-occurrence record list (`D0 hi lo` element): the records last found, their sort order, the current one (§13) | ✅ (written unsorted) |
 | `[node].[16]` | long name split over keys 1…n when it does not fit inline | ✅ |
 
 ## 5. Field definitions ✅
@@ -2207,7 +2207,9 @@ nothing in the file tells the formats of those values: it is read as en-US.
     Records step; it stays once the records are unsorted. The count's second
     byte holds the dialog's check boxes: `01` "Keep records in sorted order"
     off, `02` "sort blank records last" on;
-  * `.[8]` = the order of the sorted records 🔍;
+  * key 240 = `00 00 00 00` in every list with a key 10 🔍;
+  * `.[8]` = the order of the sorted records 🔍. In a list with key 2 = 1
+    and no `.[8]`, FileMaker finds no record at all;
   * key 255, empty, when every record showed; no id and no key 255: none did;
   * `.[254]` key T (u32) = the table's change counter (key 251 above) when
     the list was written. The two are equal in thirteen files saved by
@@ -2218,16 +2220,25 @@ nothing in the file tells the formats of those values: it is read as en-US.
 
   Seen in FileMaker Pro 26.0.1 on a Mac: it opens a file on this list, an old
   one too (a record another program added since is hidden until Show All
-  Records). It rewrites the list only when something else in the file changed.
+  Records). It rewrites the lists only when something else in the file changed:
+  as the file closes, those of the occurrences its window showed, and with them
+  the layout that window was on (the file options' layout shown on open,
+  `[2]` key 24, with "Switch to layout" off). With several windows, that is
+  the last one to close, or the one of the last change when a script closes
+  the file.
 
   BaseCraft opens a file on the list as well (`fmp12::graph::record_lists`,
-  sorting again by key 10 once a window shows the occurrence), but does not
-  write it, except that an occurrence given another table loses it. So it
-  shows only the records found while the table is as FileMaker left it, and
-  every record once the table's change counter is ahead of the list's. As a
-  list can be ahead, a save by BaseCraft raises the table's counter past
-  those of all its lists. The sort order and the current record hide nothing,
-  and are followed either way.
+  sorting again by key 10 once a window shows the occurrence). It shows only
+  the records found while the table is as the list left it, and every record
+  once the table's change counter is ahead of the list's. As a list can be
+  ahead, a save by BaseCraft raises the table's counter past those of all its
+  lists. The sort order and the current record hide nothing, and are followed
+  either way.
+
+  It writes the lists when FileMaker does (`fmp12::graph::write_record_list`),
+  for the front window, as those of unsorted records: without key 2 and
+  `.[8]`, key 10 kept; with key 255 also when no record was found. An
+  occurrence given another table loses its list.
 
 **Id sets** (REC-01 v1.2 §2.3, REC-03a §2.2; also the postings of an
 index): any number of entries, in key order, never overlapping. Each is
