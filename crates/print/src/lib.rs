@@ -1272,6 +1272,9 @@ impl Lines {
 #[derive(Clone, Copy, PartialEq)]
 enum Wrap {
     No,
+    /// A text object's own words, as [`Wrap::No`]: the spaces at the end of a
+    /// line count where it is aligned right or centred ([`Out::end_spaces`]).
+    Typed,
     /// LAY-09 v1.7 §2.5 (P09), a text object: between words to the text
     /// box's width; the lines that begin past its bottom are not drawn, and
     /// the one across it is cut there (FileMaker Pro 26.0.1).
@@ -1527,7 +1530,7 @@ impl Out {
             (h - pt - pb).max(0.0),
         );
         let lines = match wrap {
-            Wrap::No => lines,
+            Wrap::No | Wrap::Typed => lines,
             Wrap::Object => self.wrapped(lines, cw, false),
             Wrap::Field => self.wrapped(lines, cw, true),
             Wrap::Number => {
@@ -1607,6 +1610,7 @@ impl Out {
             _ => cy + (ch - lbox) / 2.0 + shift,
         };
         let bottom = cy + ch;
+        let count = lines.len();
         let lines = lines.into_iter().zip(known).zip(heights);
         for (i, (((runs, align, _), known), lh)) in lines.enumerate() {
             if wrap == Wrap::Object && i > 0 && top >= bottom {
@@ -1622,8 +1626,16 @@ impl Out {
                 let begins = top < bottom;
                 let top = top + base - highest;
                 let high = if begins { bottom - top } else { 0.0 };
+                // ponytail: a centred line wider than its box is cut that
+                // much before the box's right edge.
+                let spaces = match (wrap, align) {
+                    (Wrap::Typed, Align::Right | Align::Center) => {
+                        self.end_spaces(&runs, i + 1 < count)
+                    }
+                    _ => 0.0,
+                };
                 self.shape(Shape::Block(fp::TextBlock {
-                    bounds: bounds((cx, top, cw, high.max(0.0))),
+                    bounds: bounds((cx, top, (cw - spaces).max(0.0), high.max(0.0))),
                     runs,
                     align,
                     wrap: false,
@@ -1661,6 +1673,23 @@ impl Out {
             last
         };
         lines.iter().map(|l| width(&l.0)).fold(0.0, f64::max)
+    }
+
+    /// How much room the spaces at the end of a line of a text object take,
+    /// each in its own size. FileMaker Pro 26.0.1 counts one more before a
+    /// line break (`more`), after a no-break space too.
+    fn end_spaces(&self, runs: &[Run], more: bool) -> f64 {
+        let signs = (runs.iter().rev()).flat_map(|r| r.text.chars().rev().map(move |c| (r, c)));
+        let space = |r: &Run| {
+            let tt = (self.fonts.get(r.font)).and_then(|f| fp::TrueType::parse(&f.data));
+            tt.map_or(0.0, |tt| fp::run_advance(&tt, r, ' '))
+        };
+        let breaks = match signs.clone().next() {
+            Some((r, ' ' | '\u{a0}')) if more => space(r),
+            _ => 0.0,
+        };
+        let own = signs.take_while(|s| s.1 == ' ');
+        breaks + own.map(|(r, _)| space(r)).sum::<f64>()
     }
 
     /// The ascent and descent (points) of a line of runs: the largest of
@@ -2282,6 +2311,7 @@ fn paint_styled(out: &mut Out, lk: &Look, r: Rect, o: &LayoutObject, f: impl Fn(
     let wrap = match o.wraps() {
         Some(true) => Wrap::Object,
         _ if matches!(o.kind, 10 | 14) => Wrap::Field,
+        _ if o.kind == 2 && !o.live_text() => Wrap::Typed,
         _ => Wrap::No,
     };
     paint_runs(
