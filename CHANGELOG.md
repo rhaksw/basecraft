@@ -146,6 +146,8 @@ All notable changes to BaseCraft are listed here. The format follows
 - Merge fields with a repetition, such as `<<Phone[2]>>`, show that repetition on the screen, on paper and in PDF files. Before, they showed an internal code (Günter Borg).
 - Custom menus made by older versions of FileMaker are read, sub-menus included. Save a Copy as XML works with these menus and with scripts of such files, and no longer writes characters that XML can't hold (Günter Borg).
 - Printed texts: a tab leads to the next stop, every half inch; spaces typed at the end of a line keep a label away from its field; every width of condensed and extended text is followed; and a text with merge fields wraps at its own width, on the screen too. Thank you to [@rhaksw](https://github.com/rhaksw) (#189, #190, #191, #192).
+- Lines break where FileMaker breaks them: after hyphens, commas and periods too, and no longer inside a word such as Mary-Jane. A text with styles on the screen doesn't follow yet. Thank you to [@rhaksw](https://github.com/rhaksw) (#193).
+- On a Mac, the lines under and through a printed text, and the color behind it, stand where FileMaker prints them. Thank you to [@rhaksw](https://github.com/rhaksw) (#194).
 - Sorted texts stand in the order that FileMaker gives them: letters with accents, tabs and line breaks, and texts longer than a hundred letters. Groups, subtotals, GetSummary and SortValues follow the same order. Thank you to [@rhaksw](https://github.com/rhaksw) (#188).
 - A pop-up menu whose list has the same value twice, with two values of the second field, is checked on the row that the field shows.
 - The Sort Records step follows the two boxes of its sort order: records kept in sorted order, and empty values last. Before, it ignored both.
