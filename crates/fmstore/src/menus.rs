@@ -692,24 +692,34 @@ fn put_calc(m: &mut Items, at: &[Key], c: &Calc) {
     m.insert(ItemKey::value(join(at, &[&[0x06]])), c.exec.clone());
 }
 
-/// The table `07`: 2-byte count, 37 bytes each. In files of older versions
-/// 35 (issue #2), 🔸 without the last two, which are part of the room for
-/// the longest reference: zeros.
+/// Where an item's sub-node is named (v1.8 M40), its length first.
+const NODE_LINK: usize = 20;
+
+/// The table `07`: 2-byte count, 37 bytes each. In files of older
+/// versions an item without a sub-node has only the length `00` at byte 20,
+/// not the two bytes after it: 35 bytes, beside others of 37 (issue #2).
 fn parse_table(b: &[u8]) -> Option<Vec<[u8; ITEM_LEN]>> {
-    let (n, r) = b.split_first_chunk::<2>()?;
+    let (n, mut r) = b.split_first_chunk::<2>()?;
     let n = usize::from(u16::from_be_bytes(*n));
     if r.len() == n * ITEM_LEN {
         return Some(r.as_chunks::<ITEM_LEN>().0.to_vec());
     }
-    (r.len() == n * (ITEM_LEN - 2)).then(|| {
-        let old = r.as_chunks::<{ ITEM_LEN - 2 }>().0.iter();
-        old.map(|b| {
-            let mut item = [0; ITEM_LEN];
-            item[..b.len()].copy_from_slice(b);
-            item
-        })
-        .collect()
-    })
+    let mut items = Vec::new();
+    for _ in 0..n {
+        let absent = match *r.get(NODE_LINK)? {
+            0 => 2,
+            2 => 0,
+            _ => return None,
+        };
+        let (old, rest) = r.split_at_checked(ITEM_LEN - absent)?;
+        let (start, end) = old.split_at(NODE_LINK + 1);
+        let mut item = [0; ITEM_LEN];
+        item[..start.len()].copy_from_slice(start);
+        item[start.len() + absent..].copy_from_slice(end);
+        items.push(item);
+        r = rest;
+    }
+    r.is_empty().then_some(items)
 }
 
 fn menu_at(m: &Items, id: u32, e: &[Key]) -> Result<Menu, ScriptError> {
@@ -1880,14 +1890,39 @@ mod tests {
     /// Issue #2: files of older versions have items of 35 bytes.
     #[test]
     fn items_of_older_files() {
-        for len in [37, 35] {
-            let mut b = vec![0, 2];
-            b.extend((1..=2).flat_map(|i| vec![i; len]));
-            let t = super::parse_table(&b).unwrap();
-            assert_eq!((t.len(), t[1][34]), (2, 2));
-            assert_eq!(t[1][35], if len == 37 { 2 } else { 0 });
-        }
+        // `link` at byte 20, then the reference `02 01 06` and zeros.
+        let item = |link: &[u8]| {
+            let mut b = vec![0x40; 20];
+            b.extend([link, &[2, 1, 6], &[0; 11]].concat());
+            b
+        };
+        let (short, long) = (item(&[0]), item(&[2, 1, 3]));
+        assert_eq!((short.len(), long.len()), (35, 37));
+        let wide = item(&[0, 0, 0]);
+        let table = |items: &[&Vec<u8>]| {
+            let n = items.len() as u8;
+            let mut b = vec![0, n];
+            items.iter().for_each(|i| b.extend(*i));
+            super::parse_table(&b)
+        };
+        let want = |items: &[&Vec<u8>]| {
+            let all = items.iter().map(|i| i[..].try_into().unwrap());
+            Some(all.collect::<Vec<[u8; 37]>>())
+        };
+        assert_eq!(table(&[&short, &short]), want(&[&wide, &wide]));
+        assert_eq!(table(&[&long, &short, &long]), want(&[&long, &wide, &long]));
+        assert_eq!(table(&[&wide, &long]), want(&[&wide, &long]));
+        let (bytes, name, install, params) = (wide.try_into().unwrap(), None, None, vec![]);
+        let it = super::Item {
+            bytes,
+            name,
+            install,
+            params,
+        };
+        assert_eq!((it.sub_node(), it.submenu()), (None, Some(6)));
         assert_eq!(super::parse_table(&[0, 1, 5]), None);
+        assert_eq!(table(&[&short, &vec![0; 3]]), None);
+        assert_eq!(table(&[&short, &vec![9; 35]]), None);
     }
 
     use super::*;
