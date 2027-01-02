@@ -217,6 +217,27 @@ fn a_second_line_stays_where_it_was_typed() {
     assert_eq!(values(&h, "Bills", "Nom")[0], "Oak\rElm");
 }
 
+/// Lines with tabs, in paragraphs of several lines: they stay when the field
+/// is entered, and a click and typed text find them.
+#[test]
+fn lines_with_tabs_are_entered_as_drawn() {
+    let text = "Tea\t2 a small box of green leaves\rOil\t3 bottles, one of them large";
+    let mut h = run(notes(text, 130.0, |_| {}));
+    let before = drawn(&h);
+    let words: Vec<_> = before.iter().map(|l| l.0.clone()).collect();
+    assert!(words.len() >= 4 && words[0].contains('\t'), "{words:?}");
+    click(&mut h, &words[1]);
+    assert_eq!(drawn(&h), before);
+    let second = text.find(words[1].trim_end()).unwrap();
+    assert_eq!(selected(&h), (second, second));
+    typed(&mut h, "very ");
+    let lines = drawn(&h);
+    leave(&mut h);
+    assert_eq!(drawn(&h), lines);
+    let (a, b) = text.split_at(second);
+    assert_eq!(values(&h, "Bills", "Nom")[0], format!("{a}very {b}"));
+}
+
 /// Reading a field changes nothing: its line ends stay as they are, and the
 /// record is not opened. Control and an arrow go to the next record.
 #[test]

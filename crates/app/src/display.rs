@@ -460,17 +460,18 @@ pub fn lines(o: &LayoutObject, lk: &Look, r: Rect, text: &str) -> Vec<Line> {
 fn lines_in(o: &LayoutObject, lk: &Look, r: Rect, text: &str) -> Vec<Line> {
     let (items, fonts) = render(o, lk, r, Some(text));
     let mut rest = text.char_indices().peekable();
+    // (Control characters other than a tab are not drawn.)
+    let shown = |c: char| c == '\t' || !c.is_control();
     let mut lines = Vec::new();
     for it in &items {
         let Shape::Block(b) = &it.shape else { continue };
         let start = rest.peek().map_or(text.len(), |c| c.0);
         let mut drawn: usize = b.runs.iter().map(|r| r.text.chars().count()).sum();
         while let Some(&(_, c)) = rest.peek() {
-            // (Other control characters are not drawn.)
-            if matches!(c, '\r' | '\n') || (drawn == 0 && !c.is_control()) {
+            if matches!(c, '\r' | '\n') || (drawn == 0 && shown(c)) {
                 break;
             }
-            drawn -= usize::from(!c.is_control());
+            drawn -= usize::from(shown(c));
             rest.next();
         }
         let end = rest.peek().map_or(text.len(), |c| c.0);
