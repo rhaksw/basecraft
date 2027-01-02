@@ -1075,11 +1075,22 @@ mod tests {
                 && t.galley.job.sections.iter().any(|x| x.format.color.a() > 0)
             {
                 let end = s.clip_rect.bottom();
-                let tops = t.galley.rows.iter().map(|row| t.pos.y + row.pos.y);
+                // (A row is as far below its line's top as the first one.)
+                let rows = &t.galley.rows;
+                let tops = (rows.iter()).map(|row| t.pos.y + row.pos.y - rows[0].pos.y);
                 shown.extend(tops.filter(|top| *top < end).map(|_| end));
             }
         }
         shown
+    }
+
+    /// How many of up to `lines` lines begin in a text box `high` points high
+    /// on Windows, where a 12-point line may be higher than on a Mac.
+    fn begun(lines: usize, high: f32) -> usize {
+        let line = crate::display::line(None, false, false, 12.0).filter(|_| cfg!(windows));
+        line.map_or(lines, |l| {
+            lines.min((high / l.height() as f32).ceil() as usize)
+        })
     }
 
     /// Measured in Browse mode of FileMaker Pro 26.0.1: a field shows every
@@ -1110,6 +1121,7 @@ mod tests {
         for (high, lines) in [(20.0, 1), (24.0, 2), (33.0, 2), (38.0, 3), (60.0, 3)] {
             let r = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(100.0, high));
             let cut = high - 3.0;
+            let lines = begun(lines, cut - 4.0);
             let (items, _) = crate::display::render(&field, &lk, r, Some(text));
             let drawn: Vec<f64> = (items.iter())
                 .filter(|i| matches!(i.shape, fmstore::pdf::Shape::Block(_)))
@@ -1173,6 +1185,7 @@ mod tests {
             }
             let lk = resolve(Some(&Theme::default()), &style);
             let case = format!("{high} points, border {border}, padding {pad:?}");
+            let lines = begun(lines, cut - inside);
             let r = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(100.0, high));
             let text_box =
                 Rect::from_min_max(egui::pos2(inside, inside), egui::pos2(100.0 - inside, cut));

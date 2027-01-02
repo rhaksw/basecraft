@@ -152,6 +152,11 @@ All notable changes to BaseCraft are listed here. The format follows
 - A merge field whose style changes inside its placeholder shows in the style it begins with. Thank you to [@rhaksw](https://github.com/rhaksw) (#179).
 - Table View on the screen shows numbers, dates and times in their fields' formats, and `?` for a number wider than its column. Thank you to [@rhaksw](https://github.com/rhaksw) (#180).
 - Table View on the screen shows each field with its own font, colors and alignment, and wraps long texts. On a Mac the whole table looks as in FileMaker. Thank you to [@rhaksw](https://github.com/rhaksw) (#181).
+- A form on the screen shows `?` for a number that doesn't fit its field, as on paper. Thank you to [@rhaksw](https://github.com/rhaksw) (#182).
+- On Windows, lines of text are as far apart as in FileMaker, on the screen and on paper. So are the rows of checkbox and radio button sets.
+- On Windows, Table View makes its headings and rows as high as FileMaker does for the fields' fonts.
+- In Find mode, a layout text leaves out its merge fields, and keeps its variables.
+- Keystroke triggers get FileMaker's code for the Insert key (5).
 - A value list of related values with no starting table chosen can be saved, and gives no values, as in FileMaker.
 - Sorting by a related field: records with no related record come last in ascending order and first in descending order, as in FileMaker.
 - Sorting a text of several lines: a return comes before a space, and `a return b` is no longer the same group as `ab`.

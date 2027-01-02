@@ -4495,7 +4495,11 @@ fn a_sets_columns_in_table_view_keep_their_gap() {
         at("Deux").unwrap().rect().left() - at("Un").unwrap().rect().right()
     };
     let mut h = run(app);
-    let form = if cfg!(target_os = "macos") { 24.0 } else { 8.0 };
+    let form = if cfg!(any(windows, target_os = "macos")) {
+        24.0
+    } else {
+        8.0
+    };
     assert_eq!(gap(&h).round(), form);
     h.state_mut().set_view(View::Table);
     h.run_steps(4);

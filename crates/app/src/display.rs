@@ -1058,8 +1058,9 @@ mod tests {
     /// placeholder as the PDF does. A 160 × 60 field inset 9 / 7 / 9 / 6,
     /// Arial 16 pt: baseline at field top + 22 (top), + 36 (centre),
     /// bottom − 10 (bottom); ink from 10–11 points after the left edge.
-    /// Within a point for our metrics (top keeps the half-leading model,
-    /// + 22.5); another face where Arial is missing is within a point too.
+    /// Within a point for our metrics (the half-leading model gives 22.5 at
+    /// the top); another face where Arial is missing is within a point too, or
+    /// in its own line on Windows ([`line`]: with Arial's 15 + 4, as above).
     #[test]
     fn f35_browse_places_text_as_the_pdf() {
         let (x, y) = (50.0, 100.0);
@@ -1090,7 +1091,13 @@ mod tests {
             let ink = fmstore::render::text_ink(&tt, &b.runs[0], b.bounds.left, base).unwrap();
             (base - f64::from(r.top()), ink.left - f64::from(r.left()))
         };
-        for (valign, want) in [(0, 22.0), (1, 36.0), (2, 50.0)] {
+        let own = line(Some("arial,sans-serif"), false, false, 16.0);
+        let (up, high) = match own.filter(|_| cfg!(windows)) {
+            Some(own) => (own.ascent, own.height()),
+            None => (15.0, 19.0),
+        };
+        let middle = (7.0 + up + (47.0 - high) / 2.0).round();
+        for (valign, want) in [(0, 7.0 + up), (1, middle), (2, 54.0 - high + up)] {
             let (value, ink) = place(valign, "PHX", Color32::from_gray(0x28));
             let (ph, _) = place(valign, "PB", Color32::from_gray(0xCC));
             assert!((value - want).abs() <= 1.0, "F35 valign {valign}: {value}");

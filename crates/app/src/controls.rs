@@ -1167,7 +1167,7 @@ mod tests {
         let five = ["Un", "Deux", "Trois", "Quatre", "Cinq"];
         let it = super::set_item(&lk);
         let pitch = it.pitch as f32;
-        if cfg!(target_os = "macos") {
+        if cfg!(any(windows, target_os = "macos")) {
             assert_eq!(f64::from(pitch), crate::display::line_height(&lk));
         } else {
             assert_eq!(pitch, 24.0);

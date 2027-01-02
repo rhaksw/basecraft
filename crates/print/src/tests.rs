@@ -2726,7 +2726,7 @@ fn a_printed_sets_rows_are_lines_apart() {
     let mut text = Out::default();
     text.page(&Paper::letter());
     text.text(&lk, (0.0, 100.0, 160.0, 80.0), "one\rtwo\rthree");
-    let (apart, start) = if cfg!(target_os = "macos") {
+    let (apart, start) = if cfg!(any(windows, target_os = "macos")) {
         (places(&text)[1].1, 23.0)
     } else {
         (18.0, 22.0)
@@ -5075,9 +5075,9 @@ fn a_line_above_its_cell_is_written() {
 }
 
 /// A font as tall as its line keeps its first baseline at or below the box's
-/// top, so that no line goes to the page before its own (PRN-01 PR14; on a
-/// Mac `fp::Group::lines` sees to that).
-#[cfg(not(target_os = "macos"))]
+/// top, so that no line goes to the page before its own (PRN-01 PR14; on
+/// Windows and a Mac `fp::Group::lines` sees to that).
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
 fn several_lines_never_start_above_their_box() {
     let mut out = Out::default();

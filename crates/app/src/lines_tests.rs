@@ -454,14 +454,14 @@ fn a_click_in_a_grown_box_stays_in_its_field() {
     let mut app = notes(FIVE, 22.0, |_| {});
     let body = |p: &&mut fmp12::layouts::Part| p.kind == 4;
     let l = &mut app.doc.as_mut().unwrap().layouts[app.layout];
-    l.parts.iter_mut().find(body).unwrap().height = 40.0;
+    l.parts.iter_mut().find(body).unwrap().height = 44.0;
     let mut h = run(app);
     h.state_mut().set_view(View::List);
     h.run_steps(4);
     let (_, place) = places(&h);
     click(&mut h, "one");
     let over = h.state().objs.grown.unwrap();
-    let below = place.translate(egui::vec2(0.0, 40.0));
+    let below = place.translate(egui::vec2(0.0, 44.0));
     assert!(over.intersects(below), "{over:?} {below:?}");
     let line = |h: &Harness<'_, App>, s: &str| {
         let lines = drawn_in(h, whole(h));

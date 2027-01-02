@@ -874,7 +874,7 @@ fn a_printed_table_looks_like_its_fields() {
         let paper = app.table_on_paper(i.big.0, &l);
         // Rows for the largest type, a heading for the first column's.
         let [head, row] = [0, 1].map(|p| paper.parts[p].height);
-        assert!(head < 20.0 && row > 21.0, "{head} {row}");
+        assert!(head < 22.0 && row > 21.0, "{head} {row}");
         let theme = fmp12::theme::of_layout(&app.doc.as_ref().unwrap().db.themes, &l);
         let look = |o: &LayoutObject| {
             let l = look::resolve(theme.as_deref(), &ObjectStyle::parse(&o.style_raw));
@@ -1565,10 +1565,10 @@ fn table_view_has_the_files_sizes() {
 
     let h = opened(in_table(kept, l, &[7], vec![0xFF; 3]));
     let (name, amount) = (title(&h, "Name"), title(&h, "Amount"));
-    // On a Mac as high as on paper.
+    // As high as on paper.
     let layout = h.state().doc.as_ref().unwrap().layouts[h.state().layout].clone();
     let paper = h.state().table_on_paper(i.big.0, &layout);
-    let [head, row] = match cfg!(target_os = "macos") {
+    let [head, row] = match cfg!(any(windows, target_os = "macos")) {
         true => [0, 1].map(|p| paper.parts[p].height as f32),
         false => [25.0, 22.0],
     };
