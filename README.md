@@ -110,20 +110,20 @@ fonts installed on your computer, so texts look different from the desktop app.
 
 ## Progress to 1.0
 
-**Estimated overall progress: ~85 %** (▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░░) · revised 2027-01-01
+**Estimated overall progress: ~86 %** (▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░░) · revised 2027-01-02
 
 Version 1.0 means a faithful single-user FileMaker Pro; server hosting is not part of it.
 
-| Of about 8,700 written rules on how FileMaker Pro behaves | 30 December 2026 | 1 January 2027 |
+| Of about 8,700 written rules on how FileMaker Pro behaves | 30 December 2026 | 2 January 2027 |
 |---|---:|---:|
-| followed exactly, or with a minor difference | 80 % | **85 %** |
+| followed exactly, or with a minor difference | 80 % | **86 %** |
 | followed exactly | 70 % | **80 %** |
 
 Every rule counts the same, common or rare, and some still have to be confirmed in
 FileMaker Pro. What we are working on now is in the
 [open issues](https://github.com/ripleyXLR8/basecraft/issues).
 
-![Progress of BaseCraft, in three parts because the way of counting changed twice. Features that work: 34 % to 96 % on 27 and 28 November 2026. Features, stricter count: 83 % to 88 % from 1 to 29 December. Behaviour rules followed: 80 % on 30 December to 85 % on 1 January 2027.](assets/progress.png)
+![Progress of BaseCraft, in three parts because the way of counting changed twice. Features that work: 34 % to 96 % on 27 and 28 November 2026. Features, stricter count: 83 % to 88 % from 1 to 29 December. Behaviour rules followed: 80 % on 30 December to 86 % on 2 January 2027.](assets/progress.png)
 
 <details>
 <summary><b>Features present, by milestone</b></summary>

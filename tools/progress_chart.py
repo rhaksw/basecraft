@@ -10,7 +10,7 @@ p=lambda s:D.strptime(s,"%Y-%m-%d %H:%M")
 def S(day,t): return [(p(day+" "+a),b) for a,b in (x.split("=") for x in t.split())]
 A=S("2026-11-27","14:07=34 14:43=39 14:45=43 15:32=50 16:00=56 16:06=61 16:36=63 18:11=67 19:04=70 19:56=71 21:13=74 22:02=77 22:53=80 23:14=83 23:33=84")+S("2026-11-28","00:45=87 00:48=89 02:03=90 02:22=88 03:36=92 13:56=94 17:49=96")
 B=S("2026-12-01","07:41=83")+S("2026-12-16","08:32=87")+S("2026-12-28","06:09=88")+S("2026-12-29","13:08=88")
-C=S("2026-12-30","01:09=80")+S("2026-12-31","11:07=83")+S("2027-01-01","02:27=84 12:54=85")
+C=S("2026-12-30","01:09=80")+S("2026-12-31","11:07=83")+S("2027-01-01","02:27=84 12:54=85")+S("2027-01-02","03:00=86")
 ink,mut,grid,blue,bg="#0b0b0b","#52514e","#e1e0d9","#2a78d6","#fcfcfb"
 plt.rcParams["font.family"]=["Segoe UI","DejaVu Sans"]
 f,ax=plt.subplots(1,3,sharey=True,figsize=(13,6.2),facecolor=bg)
@@ -19,7 +19,7 @@ T=[("1. Features that work","27 and 28 November 2026","A feature counts as soon 
 ("2. Features, stricter count","1 to 29 December 2026","Leaves room for what is not checked yet"),
 ("3. Behaviour rules","Since 30 December 2026","Share of FileMaker Pro's rules followed")]
 fmt=[("%d %b %H:%M",md.HourLocator(byhour=[16,0,8,16])),("%d %b",md.DayLocator(bymonthday=[2,9,16,23])),("%d %b",md.DayLocator())]
-lab=[{0,6,12,19,21},{0,1,3},{0,1,2,3}]
+lab=[{0,6,12,19,21},{0,1,3},{0,1,2,3,4}]
 for i,(a,d) in enumerate(zip(ax,(A,B,C))):
     x=[float(md.date2num(t)) for t,_ in d]; y=[float(v) for _,v in d]
     a.set_facecolor(bg); a.step(x,y,where="post",color=blue,lw=2)

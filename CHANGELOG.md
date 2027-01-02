@@ -153,6 +153,14 @@ All notable changes to BaseCraft are listed here. The format follows
 - Table View on the screen shows numbers, dates and times in their fields' formats, and `?` for a number wider than its column. Thank you to [@rhaksw](https://github.com/rhaksw) (#180).
 - Table View on the screen shows each field with its own font, colors and alignment, and wraps long texts. On a Mac the whole table looks as in FileMaker. Thank you to [@rhaksw](https://github.com/rhaksw) (#181).
 - A form on the screen shows `?` for a number that doesn't fit its field, as on paper. Thank you to [@rhaksw](https://github.com/rhaksw) (#182).
+- The file keeps the view you choose for a layout: Form, List or Table. Thank you to [@rhaksw](https://github.com/rhaksw) (#185).
+- In Table View, the cell you type in opens downwards and shows all its lines, and a pasted text keeps its line breaks. Thank you to [@rhaksw](https://github.com/rhaksw) (#183).
+- Table View shows the columns of fields that only a text of the layout merges, when the file has them. Thank you to [@rhaksw](https://github.com/rhaksw) (#184).
+- A relationship between a text and a number: a text finds the number it reads as, so `007` finds 7. A number finds the text written the same way: 1,50 finds `1,50`, not `1,5`.
+- Relationships with ≠, <, ≤, > or ≥ take the records whose match field is empty: an empty value is below every other. An empty field in the record you start from still finds nothing.
+- In a portal's empty last row, a value typed into the match field no longer moves the new record to another one: it keeps the value of the record it belongs to, as in FileMaker. Set Field does the same.
+- A portal's row stays in place while you type into its match field, and moves once you leave it.
+- An auto-enter calculation that reads its own field, such as `Trim ( Self )`, is applied to what you type when it may replace the value.
 - On Windows, lines of text are as far apart as in FileMaker, on the screen and on paper. So are the rows of checkbox and radio button sets.
 - On Windows, Table View makes its headings and rows as high as FileMaker does for the fields' fonts.
 - In Find mode, a layout text leaves out its merge fields, and keeps its variables.
