@@ -1141,7 +1141,7 @@ pub fn entry_ids(text: &str) -> Vec<u32> {
     };
     let len = digits.map_or(0, str::len);
     let key = match len {
-        2 | 4 | 6 => parse_key_number(&n.to_be_bytes()[4 - len / 2..]),
+        2 | 4 | 6 | 8 => parse_key_number(&n.to_be_bytes()[4 - len / 2..]),
         _ => None,
     };
     let plain = Some(n).filter(|&n| key != Some(n) && key_number(n).is_some());

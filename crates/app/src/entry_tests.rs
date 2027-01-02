@@ -6440,6 +6440,37 @@ fn missing_fields_are_named() {
     }
 }
 
+/// LAY-09 v1.13 §2.4.1: `<<Nom[2]>>` shows the second repetition, in Browse
+/// and Preview.
+#[test]
+fn a_merge_field_shows_its_repetition() {
+    for mode in [Mode::Browse, Mode::Preview] {
+        let mut app = no_portal(bills(1, 0, 1));
+        let to = app.occ().unwrap().0;
+        let d = app.doc.as_mut().unwrap();
+        let b = d.db.tables.iter_mut().find(|t| t.name == "Bills").unwrap();
+        let f = b.fields.iter_mut().find(|f| f.name == "Nom").unwrap();
+        f.def.options[25] = 3;
+        let f = f.id;
+        for (rep, v) in [(1, "n1"), (2, "n2"), (3, "n3")] {
+            (b.records[0].values).insert(engine::rep_key(f, rep), v.to_string());
+        }
+        let r = |rep| fmp12::layouts::merge_rep_text(to, f, rep, false);
+        let o = &mut d.layouts[app.layout].objects;
+        o.truncate(1);
+        let text = format!("A<<{}>>B<<{}>>C<<{}>>", r(2), r(3), r(1));
+        (o[0].kind, o[0].field, o[0].text) = (K::TEXT, None, Some(text));
+        let mut h = run(app);
+        h.state_mut().mode = Some(mode);
+        h.run_steps(3);
+        let drawn =
+            h.output().shapes.iter().any(
+                |c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == "An2Bn3Cn1"),
+            );
+        assert!(drawn, "{mode:?}");
+    }
+}
+
 /// An empty merge field that is by itself on its line leaves no blank line
 /// in Browse and Preview, in a plain text and in one with styles; filled in,
 /// it has its line. A line left blank in the layout stays.

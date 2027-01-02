@@ -378,7 +378,8 @@ impl Seen<'_> {
                 fmp12::layouts::merge_ref(inner)?;
             }
             let (to, f) = self.db.merge_field(inner, layout_to)?;
-            let v = self.value(to as u64, f as u64, 1, 1);
+            let rep = fmstore::merge::repetition(inner) as usize;
+            let v = self.value(to as u64, f as u64, rep, 1);
             let text = |v: (Value, _)| engine::stored_text(&v.0, &self.db.locale);
             Some(v.map(text).unwrap_or_default())
         })

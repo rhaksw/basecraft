@@ -692,11 +692,24 @@ fn put_calc(m: &mut Items, at: &[Key], c: &Calc) {
     m.insert(ItemKey::value(join(at, &[&[0x06]])), c.exec.clone());
 }
 
-/// The table `07`: 2-byte count, 37 bytes each.
+/// The table `07`: 2-byte count, 37 bytes each. In files of older versions
+/// 35 (issue #2), 🔸 without the last two, which are part of the room for
+/// the longest reference: zeros.
 fn parse_table(b: &[u8]) -> Option<Vec<[u8; ITEM_LEN]>> {
     let (n, r) = b.split_first_chunk::<2>()?;
     let n = usize::from(u16::from_be_bytes(*n));
-    (r.len() == n * ITEM_LEN).then(|| r.as_chunks::<ITEM_LEN>().0.to_vec())
+    if r.len() == n * ITEM_LEN {
+        return Some(r.as_chunks::<ITEM_LEN>().0.to_vec());
+    }
+    (r.len() == n * (ITEM_LEN - 2)).then(|| {
+        let old = r.as_chunks::<{ ITEM_LEN - 2 }>().0.iter();
+        old.map(|b| {
+            let mut item = [0; ITEM_LEN];
+            item[..b.len()].copy_from_slice(b);
+            item
+        })
+        .collect()
+    })
 }
 
 fn menu_at(m: &Items, id: u32, e: &[Key]) -> Result<Menu, ScriptError> {
@@ -1864,6 +1877,19 @@ impl InstallMenuSet {
 
 #[cfg(test)]
 mod tests {
+    /// Issue #2: files of older versions have items of 35 bytes.
+    #[test]
+    fn items_of_older_files() {
+        for len in [37, 35] {
+            let mut b = vec![0, 2];
+            b.extend((1..=2).flat_map(|i| vec![i; len]));
+            let t = super::parse_table(&b).unwrap();
+            assert_eq!((t.len(), t[1][34]), (2, 2));
+            assert_eq!(t[1][35], if len == 37 { 2 } else { 0 });
+        }
+        assert_eq!(super::parse_table(&[0, 1, 5]), None);
+    }
+
     use super::*;
 
     #[test]

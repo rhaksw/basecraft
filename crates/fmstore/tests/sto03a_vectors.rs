@@ -604,7 +604,10 @@ fn reassembly() {
     // STO-04 §2.5: slice numbers are key numbers.
     assert_eq!(slice_key(16_511), Ok(vec![0xBF, 0xFF]));
     assert_eq!(slice_key(16_512), Ok(vec![0xC0, 0, 0]));
-    assert_eq!(slice_key(16_512 + 0x40_0000), Err(EncodeError::KeyOverflow));
+    assert_eq!(
+        slice_key(2_113_664 + 0x1000_0000),
+        Err(EncodeError::KeyOverflow)
+    );
 
     // A 17 MB value joins again, also with the two-byte keys (`C000`…)
     // BaseCraft 0.1.2 wrote from slice 16 512 on.

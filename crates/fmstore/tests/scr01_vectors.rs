@@ -232,7 +232,7 @@ fn nothing_is_created_beside_a_full_access_script() {
     assert!(g == f, "nothing written");
     assert_eq!(replace_steps(&mut g, 1, &[halt_script()], WHO, l), Ok(()));
     // The flag is known even when a step does not read.
-    let bad = (ItemKey::value(p("11/05/01/04")), hex("0201050100"));
+    let bad = (ItemKey::value(p("11/05/01/04")), hex("0302000500"));
     let g = with(&g, vec![bad]).unwrap_or_default();
     assert!(read_scripts(&g).is_err());
     let on = fmstore::scripts::full_access_scripts(&g);
@@ -609,12 +609,20 @@ fn t_step_numbers() -> R {
         }
     }
     // A padded or overlong form is refused.
-    for bad in ["03 01 05 00", "02 01 80 00", "02 01 05 01", "03 02 00 05"] {
+    for bad in ["03 01 05 00", "02 01 80 00", "03 02 00 05"] {
         let mut r = e(encode_step(&halt_script()))?.to_vec();
         r[..4].copy_from_slice(&hex(bad));
         if decode_steps(&r).is_ok() {
             return Err(format!("{bad} accepted"));
         }
+    }
+    // What an older file left after a short number is no part of it (issue
+    // #2).
+    let mut r = e(encode_step(&halt_script()))?.to_vec();
+    r[..4].copy_from_slice(&hex("02 01 48 05"));
+    let s = e(decode_steps(&r))?.pop().ok_or("no step")?;
+    if s.number != 0x48 {
+        return Err(format!("leftover byte: {}", s.number));
     }
     // A step without parts may have no number at all (older files, issue
     // #1): it reads as 0, a step the next save numbers.

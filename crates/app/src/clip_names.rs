@@ -155,7 +155,7 @@ impl Carry<'_> {
 
     /// `o`'s merge fields; its style runs follow the text.
     fn merge_fields(&self, o: &mut LayoutObject) {
-        use fmp12::layouts::{merge_ref, merge_ref_text};
+        use fmp12::layouts::{merge_ref, merge_rep_text};
         let mut at = 0;
         while let Some(t) = o.text.as_deref()
             && let Some(a) = t[at..].find("<<").map(|a| at + a + 2)
@@ -166,13 +166,15 @@ impl Carry<'_> {
                 at = a;
                 continue;
             };
-            let qualified = inner == merge_ref_text(to, f, true);
+            let rep = fmstore::merge::repetition(inner);
+            let qualified = inner == merge_rep_text(to, f, rep, true);
             let new = match self.field_of(to, f) {
-                Some((to, f)) => merge_ref_text(to, f, qualified),
+                Some((to, f)) => merge_rep_text(to, f, rep, qualified),
                 None => {
                     let n = &self.from.fields;
                     let name = |n: Option<String>| n.unwrap_or_else(|| "?".into());
-                    format!("{}::{}", name(n.occurrence(to)), name(n.field(to, f)))
+                    let rep = fmstore::merge::rep_suffix(rep);
+                    format!("{}::{}{rep}", name(n.occurrence(to)), name(n.field(to, f)))
                 }
             };
             let text = format!("{}{new}{}", &t[..a], &t[b..]);

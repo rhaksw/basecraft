@@ -115,13 +115,15 @@ impl SortEntry {
     }
 }
 
-/// SCH-01 key number: 1, 2 or 3 bytes.
+/// SCH-01 key number: 1 to 4 bytes (`fmstore::tables::key_number`).
 fn key_number(n: u32) -> Option<Vec<u8>> {
     match n {
         0..=127 => Some(vec![n as u8]),
         128..=16_511 => Some((0x8000 + (n - 128) as u16).to_be_bytes().to_vec()),
-        _ if n - 16_512 <= 0x3F_FFFF => Some((0xC0_0000 + n - 16_512).to_be_bytes()[1..].to_vec()),
-        _ => None,
+        16_512..=2_113_663 => Some((0xC0_0000 + n - 16_512).to_be_bytes()[1..].to_vec()),
+        _ => (0xE000_0000_u32.checked_add(n - 2_113_664))
+            .filter(|k| *k < 0xF000_0000)
+            .map(|k| k.to_be_bytes().to_vec()),
     }
 }
 
@@ -129,9 +131,10 @@ fn parse_key_number(k: &[u8]) -> Option<u32> {
     match *k {
         [a @ 0..=0x7F] => Some(u32::from(a)),
         [a @ 0x80..=0xBF, b] => Some(128 + (u32::from(a & 0x3F) << 8 | u32::from(b))),
-        [a @ 0xC0..=0xFF, b, c] => {
-            Some(16_512 + (u32::from(a & 0x3F) << 16 | u32::from(b) << 8 | u32::from(c)))
+        [a @ 0xC0..=0xDF, b, c] => {
+            Some(16_512 + (u32::from(a & 0x1F) << 16 | u32::from(b) << 8 | u32::from(c)))
         }
+        [a @ 0xE0..=0xEF, b, c, d] => Some(2_113_664 + u32::from_be_bytes([a & 0x0F, b, c, d])),
         _ => None,
     }
 }

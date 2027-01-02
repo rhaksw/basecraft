@@ -27,7 +27,7 @@
 use crate::fields::read_fields;
 use crate::occurrences::read_occurrences;
 use crate::scripts::FieldRef;
-use crate::tables::{id_value, parse_id_value};
+use crate::tables::{id_value, key_number, parse_id_value, parse_key_number};
 
 /// LAY-09 v1.11 §2.1.3: every symbol: its number (1000 + the `Get` code of
 /// CAL-42b §4.2), then the `Get` parameter's name in French and in English
@@ -283,8 +283,43 @@ pub fn merge_prefix(qualified: bool, digits: usize) -> String {
 /// The stored inside of `<<…>>` for field `r`: the prefix (`qualified`:
 /// written with its occurrence name) and the hex.
 pub fn encode_merge(r: FieldRef, qualified: bool) -> Option<String> {
-    let hex = encode_ref(r)?;
+    encode_merge_rep(r, 1, qualified)
+}
+
+/// The same for repetition `rep` (`<<t[2]>>`), which follows the field's
+/// number unless it is 1 (LAY-09 v1.13 §2.4.1).
+pub fn encode_merge_rep(r: FieldRef, rep: u32, qualified: bool) -> Option<String> {
+    let mut hex = encode_ref(r)?;
+    if rep != 1 {
+        let field = [key_number(r.field)?, key_number(rep)?].concat();
+        hex.truncate(10);
+        hex += &format!("{:02X}", field.len());
+        field.iter().for_each(|b| hex += &format!("{b:02X}"));
+    }
     Some(format!("{}{hex}", merge_prefix(qualified, hex.len())))
+}
+
+/// A merge field as it is written: its name and its repetition (`t[2]`), 1
+/// without one.
+pub fn split_rep(name: &str) -> (&str, u32) {
+    let rep = |n: &str| n.trim().parse().ok().filter(|n| *n > 0);
+    (name.strip_suffix(']'))
+        .and_then(|s| s.rsplit_once('['))
+        .and_then(|(s, n)| Some((s.trim_end(), rep(n)?)))
+        .unwrap_or((name, 1))
+}
+
+/// The repetition that the inside of `<<…>>` names, stored or by name.
+pub fn repetition(inner: &str) -> u32 {
+    decode_merge(inner).map_or_else(|| split_rep(inner).1, |(_, rep)| rep)
+}
+
+/// `[2]` after the name of a merge field of repetition 2, nothing for 1.
+pub fn rep_suffix(rep: u32) -> String {
+    match rep {
+        1 => String::new(),
+        n => format!("[{n}]"),
+    }
 }
 
 /// The hex of a stored merge field and whether it was written without
@@ -305,6 +340,11 @@ fn strip_prefix(s: &str) -> (&str, bool) {
 /// The field of a stored merge field's hex, after [`merge_prefix`] or
 /// bare; `None` when it is not one.
 pub fn decode_ref(s: &str) -> Option<FieldRef> {
+    Some(decode_merge(s)?.0)
+}
+
+/// The same with its repetition ([`encode_merge_rep`]).
+fn decode_merge(s: &str) -> Option<(FieldRef, u32)> {
     let s = strip_prefix(s).0;
     if s.len() < 14 || !s.len().is_multiple_of(2) || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
         return None;
@@ -314,10 +354,25 @@ pub fn decode_ref(s: &str) -> Option<FieldRef> {
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
         .collect::<Option<_>>()?;
     let id = |b: &[u8]| parse_id_value(&b[b.iter().position(|&x| x != 0)?..]);
-    Some(FieldRef {
+    let field = &b[5..];
+    let (&n, k) = field[field.iter().position(|&x| x != 0)?..].split_first()?;
+    let first = match k.first()? {
+        0..=0x7F => 1,
+        0x80..=0xBF => 2,
+        _ => 3,
+    };
+    let (k, rep) = k
+        .split_at_checked(first)
+        .filter(|_| k.len() == usize::from(n))?;
+    let r = FieldRef {
         occurrence: id(&b[..5])?,
-        field: id(&b[5..])?,
-    })
+        field: parse_key_number(k)?,
+    };
+    let rep = match rep {
+        [] => 1,
+        rep => parse_key_number(rep)?,
+    };
+    Some((r, rep))
 }
 
 /// A symbol's number from its name in the interface's language (§2.3: a
@@ -353,7 +408,14 @@ pub fn to_stored_with(
                 Some((o, f)) => (Some(o), f),
                 None => (None, inner),
             };
-            Some(format!("<<{}>>", encode_merge(field(o, f)?, o.is_some())?))
+            let (r, rep) = match field(o, f) {
+                Some(r) => (r, 1),
+                None => {
+                    let (f, rep) = split_rep(f);
+                    (field(o, f)?, rep)
+                }
+            };
+            Some(format!("<<{}>>", encode_merge_rep(r, rep, o.is_some())?))
         }
         _ => Some(format!("{{{{{}}}}}", symbol_number(inner)?)),
     })
@@ -367,11 +429,12 @@ pub fn to_display_with(
 ) -> String {
     scan(stored, |open, inner| match open {
         '<' => {
-            let (o, f) = name(decode_ref(inner)?)?;
+            let (r, rep) = decode_merge(inner)?;
+            let ((o, f), rep) = (name(r)?, rep_suffix(rep));
             Some(if strip_prefix(inner).1 {
-                format!("<<{f}>>")
+                format!("<<{f}{rep}>>")
             } else {
-                format!("<<{o}::{f}>>")
+                format!("<<{o}::{f}{rep}>>")
             })
         }
         _ => Some(format!("{{{{{}}}}}", symbol_name(inner.parse().ok()?)?)),
@@ -473,6 +536,36 @@ mod tests {
         }
         let id = encode_merge(at(11), true);
         assert_eq!(id.as_deref(), Some("\u{1}\u{2}\u{e}0003D00001010B"));
+        // v1.13 §2.4.1, MF07 to MF10: the repetition, unless it is 1.
+        let to = parse_id_value(&[3, 0xD0, 0, 2]).unwrap_or(0);
+        let field = |field| FieldRef {
+            occurrence: to,
+            field,
+        };
+        for (shown, f, rep, stored) in [
+            ("rN[2]", 9, 2, "\u{1}\u{1}\u{10}0003D00002020902"),
+            ("C::rN[3]", 9, 3, "\u{1}\u{2}\u{10}0003D00002020903"),
+            ("rC[2]", 10, 2, "\u{1}\u{1}\u{10}0003D00002020A02"),
+            ("rN", 9, 1, "\u{1}\u{1}\u{e}0003D000020109"),
+        ] {
+            assert_eq!(decode_merge(stored), Some((field(f), rep)), "{shown}");
+            let id = |_: Option<&str>, n: &str| match n {
+                "rN" => Some(field(9)),
+                "rC" => Some(field(10)),
+                _ => None,
+            };
+            let (shown, stored) = (format!("<<{shown}>>"), format!("<<{stored}>>"));
+            assert_eq!(to_stored_with(&shown, id), stored);
+            let name = |r: FieldRef| {
+                let n = if r.field == 9 { "rN" } else { "rC" };
+                Some(("C".to_string(), n.to_string()))
+            };
+            assert_eq!(to_display_with(&stored, name), shown);
+        }
+        assert_eq!(
+            (split_rep("t[1]"), split_rep("t[x]")),
+            (("t", 1), ("t[x]", 1))
+        );
         // A length character that does not match is not a prefix.
         assert_eq!(decode_ref("\u{1}\u{2}\u{e}0003D0000102807F"), None);
         let s = scan("a<<<x>> {{y}} <<z", |o, i| Some(format!("[{o}{i}]")));

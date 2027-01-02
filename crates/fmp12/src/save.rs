@@ -17,16 +17,23 @@ const INLINE_MAX: usize = 1000;
 /// 16 512, of [`key_int`] everywhere. ponytail: `FF FF FF` past the
 /// 3-byte range (4 210 815), never reached by a real table.
 pub fn path_elem(n: u32) -> Vec<u8> {
-    fmstore::tables::key_number(n).unwrap_or_else(|| vec![0xFF, 0xFF, 0xFF])
+    fmstore::tables::key_number(n).unwrap_or_else(|| vec![0xFF; 4])
 }
 
 /// A record id (or any key number) read from a path element: the key
 /// number of STO-04 §2.5 (REC-01 v1.3: `C00000` = 16 512), which
 /// [`path_elem`] writes. Legacy, outside REC-01: else [`crate::path_int`],
 /// the 2-byte `C0 xx` spelling older BaseCraft wrote for ids from 16 512,
-/// read as long as files it wrote may hold it.
+/// and the 3-byte `E0 xx xx` one up to 0.1.6 from 2 113 664, read as long
+/// as files it wrote may hold them.
 pub fn key_int(b: &[u8]) -> Option<u32> {
-    fmstore::tables::parse_key_number(b).or_else(|| crate::path_int(b))
+    let long = |b: &[u8]| match *b {
+        [a @ 0xE0..=0xFF, b, c] => Some(16_512 + (u32::from_be_bytes([0, a, b, c]) & 0x3F_FFFF)),
+        _ => None,
+    };
+    (fmstore::tables::parse_key_number(b))
+        .or_else(|| long(b))
+        .or_else(|| crate::path_int(b))
 }
 
 /// An id in a catalog (display order, name index, last id): its length,
@@ -2178,6 +2185,14 @@ fn store_trigger(
 
 #[cfg(test)]
 mod tests {
+    /// The record keys of files BaseCraft wrote before stay readable.
+    #[test]
+    fn older_spellings_of_record_ids() {
+        assert_eq!(super::key_int(&[0xE0, 0, 0]), Some(2_113_664));
+        assert_eq!(super::key_int(&[0xE0, 0, 0, 0]), Some(2_113_664));
+        assert_eq!(super::key_int(&[0xDF, 0xFF, 0xFF]), Some(2_113_663));
+    }
+
     use super::*;
 
     /// A record edited, one long value changed, one record deleted and

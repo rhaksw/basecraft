@@ -851,7 +851,9 @@ pub fn decode_steps(b: &[u8]) -> Result<Vec<Step>, ScriptError> {
             }
             let number = r
                 .get(1..1 + n)
-                .filter(|_| (2..=4).contains(&n) && (n != 2 || r[3] == 0))
+                // (The byte after a 2-byte number may be a leftover in older
+                // files, issue #2.)
+                .filter(|_| (2..=4).contains(&n))
                 .and_then(parse_id_value)
                 .and_then(|v| u16::try_from(v).ok())
                 .ok_or_else(bad)?;

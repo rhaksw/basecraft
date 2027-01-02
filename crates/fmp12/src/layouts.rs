@@ -1113,11 +1113,18 @@ pub fn get_symbol(name: &str) -> Option<u32> {
 /// of [`merge_ref`]): LAY-09 v1.3 §2.4's prefix (`qualified`: written
 /// with its occurrence name, `<<TO::Field>>`), then the hex.
 pub fn merge_ref_text(to: u32, field: u32, qualified: bool) -> String {
-    let hex: String = break_field_bytes(to, field)
-        .iter()
-        .skip(2)
-        .map(|b| format!("{b:02X}"))
-        .collect();
+    merge_rep_text(to, field, 1, qualified)
+}
+
+/// The same for repetition `rep` of the field (LAY-09 v1.13 §2.4.1).
+pub fn merge_rep_text(to: u32, field: u32, rep: u32, qualified: bool) -> String {
+    let mut b = break_field_bytes(to, field).split_off(2);
+    if rep != 1 {
+        let rep = crate::save::path_elem(rep);
+        b[5] += rep.len() as u8;
+        b.extend(rep);
+    }
+    let hex: String = b.iter().map(|b| format!("{b:02X}")).collect();
     format!(
         "{}{hex}",
         fmstore::merge::merge_prefix(qualified, hex.len())

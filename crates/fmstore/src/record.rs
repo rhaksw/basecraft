@@ -83,7 +83,8 @@ fn split_key(k: &[u8]) -> Option<(&[u8], &[u8])> {
     k.split_at_checked(match k.first()? {
         0x00..=0x7F => 1,
         0x80..=0xBF => 2,
-        0xC0.. => 3,
+        0xC0..=0xDF => 3,
+        0xE0.. => 4,
     })
 }
 

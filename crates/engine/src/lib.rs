@@ -2459,7 +2459,10 @@ impl Database {
             }
             None => (layout_to, name),
         };
-        Some((to, self.table_of(to)?.field_by_name(field)?.id))
+        let t = self.table_of(to)?;
+        let by_name = |f| t.field_by_name(f).map(|f| f.id);
+        let of_rep = || by_name(fmstore::merge::split_rep(field).0);
+        Some((to, by_name(field).or_else(of_rep)?))
     }
 
     /// `text` with its stored merge references spelled as Layout mode
@@ -2470,7 +2473,8 @@ impl Database {
     pub fn merge_names(&self, text: &str, layout_to: u32) -> String {
         fmstore::merge::scan(text, |open, inner| {
             let (to, f) = fmp12::layouts::merge_ref(inner).filter(|_| open == '<')?;
-            let field = &self.table_of(to)?.field(f)?.name;
+            let rep = fmstore::merge::rep_suffix(fmstore::merge::repetition(inner));
+            let field = format!("{}{rep}", self.table_of(to)?.field(f)?.name);
             if to == layout_to && !inner.starts_with("\u{1}\u{2}") {
                 return Some(format!("<<{field}>>"));
             }
@@ -2508,7 +2512,7 @@ impl Database {
             let (to, f) = self.merge_field(inner, layout_to)?;
             Some(format!(
                 "<<{}>>",
-                fmp12::layouts::merge_ref_text(to, f, qualified)
+                fmp12::layouts::merge_rep_text(to, f, fmstore::merge::repetition(inner), qualified)
             ))
         })
     }
@@ -7094,8 +7098,11 @@ pub(crate) mod tests {
     #[test]
     fn merge_names_keep_the_occurrence_written() {
         let db = sample();
-        let text = db.merge_stored("<<Name>> <<People::Name>>", T);
-        assert_eq!(db.merge_names(&text, T), "<<Name>> <<People::Name>>");
+        // (v1.13 §2.4.1: and its repetition.)
+        let typed = "<<Name>> <<People::Name>> <<Name[2]>> <<People::Name[3]>>";
+        let text = db.merge_stored(typed, T);
+        assert!(!text.contains("Name"));
+        assert_eq!(db.merge_names(&text, T), typed);
     }
 
     #[test]

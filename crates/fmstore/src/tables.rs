@@ -64,14 +64,17 @@ const LINK: u8 = 0x02;
 const BASE_NODES: u8 = 0x0E;
 
 /// The key number of `n` (STO-04 v1.1 §2.5): 0–127 one byte; up to
-/// 16 511 two bytes `8000 + (n − 128)`; up to 16 512 + 3F FFFF three bytes
-/// `C00000 + (n − 16 512)`. `None` beyond (🔸 SCH-01 §2.6).
+/// 16 511 two bytes `8000 + (n − 128)`; up to 2 113 663 three bytes
+/// `C00000 + (n − 16 512)`; four bytes `E0000000 + (n − 2 113 664)` from
+/// there on (v1.4, REC-01 v1.5 §2.2.2). 🔸 `None` from `F0000000` on.
 pub fn key_number(n: u32) -> Option<Key> {
     match n {
         0..=127 => Some(vec![n as u8]),
         128..=16_511 => Some((0x8000 + (n - 128) as u16).to_be_bytes().to_vec()),
-        _ if n - 16_512 <= 0x3F_FFFF => Some((0xC0_0000 + n - 16_512).to_be_bytes()[1..].to_vec()),
-        _ => None,
+        16_512..=2_113_663 => Some((0xC0_0000 + n - 16_512).to_be_bytes()[1..].to_vec()),
+        _ => (0xE000_0000_u32.checked_add(n - 2_113_664))
+            .filter(|k| *k < 0xF000_0000)
+            .map(|k| k.to_be_bytes().to_vec()),
     }
 }
 
@@ -80,9 +83,10 @@ pub fn parse_key_number(k: &[u8]) -> Option<u32> {
     match *k {
         [a @ 0..=0x7F] => Some(u32::from(a)),
         [a @ 0x80..=0xBF, b] => Some(128 + (u32::from(a & 0x3F) << 8 | u32::from(b))),
-        [a @ 0xC0..=0xFF, b, c] => {
-            Some(16_512 + (u32::from(a & 0x3F) << 16 | u32::from(b) << 8 | u32::from(c)))
+        [a @ 0xC0..=0xDF, b, c] => {
+            Some(16_512 + (u32::from(a & 0x1F) << 16 | u32::from(b) << 8 | u32::from(c)))
         }
+        [a @ 0xE0..=0xEF, b, c, d] => Some(2_113_664 + u32::from_be_bytes([a & 0x0F, b, c, d])),
         _ => None,
     }
 }

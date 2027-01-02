@@ -1461,7 +1461,8 @@ impl Design for Live<'_> {
                     field: r.field,
                 };
                 self.schema.tables.get(&r.occurrence)?;
-                return Some(self.value(r, 1).unwrap_or_default());
+                let rep = u16::try_from(merge::repetition(inner)).ok()?;
+                return Some(self.value(r, rep).unwrap_or_default());
             }
             let get = |p| Context::get(self, p).to_text(self.loc);
             match inner.parse().ok()? {

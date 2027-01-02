@@ -5353,7 +5353,10 @@ fn merge_fields(
                         _ => sums.total(&doc.db, at, set.records),
                     })
                 }
-                _ => doc.db.shown_value(tbl.id, r, f, 1, Some(set)),
+                _ => {
+                    let rep = fmstore::merge::repetition(name);
+                    doc.db.shown_value(tbl.id, r, f, rep, Some(set))
+                }
             };
             Some(v.map_or(tr(engine::NO_ACCESS_TEXT).into(), |v| shown(&v)))
         });

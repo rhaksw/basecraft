@@ -100,6 +100,63 @@ fn seventeen_thousand_records_round_trip() {
     assert!(!sh.iter().any(|(k, _)| *k == [0x9E, 0x80]));
 }
 
+/// REC-01 v1.5 §2.2.2 (V36, V37, V43): from 2 113 664 on a record's key has
+/// four bytes, and the record is read, found and changed as the others.
+#[test]
+fn records_past_two_million_ids() {
+    let (file, t, f) = create(3);
+    let mut db = Database::load(&file).unwrap();
+    let add = |db: &mut Database, n: usize| {
+        let tb = db.tables.iter_mut().find(|x| x.id == t).unwrap();
+        for _ in 0..n {
+            let r = tb.new_record();
+            tb.records[r].values.insert(f, "zz".into());
+        }
+    };
+    let tb = db.tables.iter_mut().find(|x| x.id == t).unwrap();
+    let r = tb.new_record();
+    tb.records[r].id = 2_113_659;
+    let file = fmp12::File::from_bytes(db.save(&file).unwrap()).unwrap();
+    let mut db = Database::load(&file).unwrap();
+    add(&mut db, 41);
+    let file = fmp12::File::from_bytes(db.save(&file).unwrap()).unwrap();
+    let table = fmp12::save::path_elem(t);
+    let at = |path: &[Vec<u8>], key: &[u8]| fmstore::tree::lookup(file.bytes(), path, key);
+    let counter = at(&[table.clone()], &[0]).unwrap().unwrap();
+    assert_eq!(counter, [4, 0xE0, 0, 0, 0x24]);
+    let node = |key: &[u8]| [table.clone(), vec![5], key.to_vec()];
+    for key in [
+        &[0xDF, 0xFF, 0xFF][..],
+        &[0xE0, 0, 0, 0],
+        &[0xE0, 0, 0, 0x24],
+    ] {
+        let held = fmstore::tree::scan_under(file.bytes(), &node(key)).unwrap();
+        assert!(!held.is_empty(), "{key:02X?}");
+    }
+    let mut db = Database::load(&file).unwrap();
+    let ids = |db: &Database| -> Vec<u32> {
+        let tb = db.tables.iter().find(|x| x.id == t).unwrap();
+        tb.records.iter().map(|r| r.id).collect()
+    };
+    let mut want: Vec<u32> = (1..=3).chain(2_113_659..=2_113_700).collect();
+    assert_eq!(ids(&db), want);
+    let found = |db: &Database| {
+        let req = engine::Request {
+            criteria: vec![(f, "==zz".into())],
+            omit: false,
+        };
+        engine::find(db, t, &[req]).unwrap().len()
+    };
+    assert_eq!(found(&db), 41);
+    add(&mut db, 1);
+    db.delete_record(t, 10);
+    want.remove(10);
+    want.push(2_113_701);
+    let file = fmp12::File::from_bytes(db.save(&file).unwrap()).unwrap();
+    let db = Database::load(&file).unwrap();
+    assert_eq!((ids(&db), found(&db)), (want, 41));
+}
+
 /// `cargo test -p engine --release --test large_tables -- --ignored`
 /// (3 minutes in a release build, 7 in a debug one: the save path, not
 /// the record set, costs the time).

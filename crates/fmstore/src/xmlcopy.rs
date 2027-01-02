@@ -480,6 +480,12 @@ fn tf(b: bool) -> &'static str {
     if b { "True" } else { "False" }
 }
 
+/// Whether XML 1.0 can hold `c`: not the other control characters, which no
+/// reader takes.
+fn in_xml(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r' | ' '..='\u{fffd}' | '\u{10000}'..)
+}
+
 fn escape(v: &str) -> String {
     let mut out = String::with_capacity(v.len());
     for c in v.chars() {
@@ -491,6 +497,7 @@ fn escape(v: &str) -> String {
             '\n' => out.push_str("&#10;"),
             '\r' => out.push_str("&#13;"),
             '\t' => out.push_str("&#9;"),
+            c if !in_xml(c) => {}
             c => out.push(c),
         }
     }
@@ -555,6 +562,7 @@ impl X {
     fn cdata(&mut self, tag: &str, attrs: Attrs<'_>, t: &str) {
         self.start(tag, attrs);
         self.s.push_str("<![CDATA[");
+        let t: String = t.chars().filter(|c| in_xml(*c)).collect();
         self.s.push_str(&t.replace("]]>", "]]]]><![CDATA[>"));
         self.s.push_str("]]>");
         self.s.push_str(&format!("</{tag}>\n"));

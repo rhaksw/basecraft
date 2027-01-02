@@ -943,7 +943,7 @@ impl Ctx<'_> {
                 return Some((self.print.tr)(t).to_string());
             }
             Some(self.field_text(
-                (to.into(), f.into(), 1),
+                (to.into(), f.into(), fmstore::merge::repetition(name).into()),
                 o.format.as_ref(),
                 record,
                 group,
