@@ -923,7 +923,29 @@ impl App {
         self.edit_finds(true, |b| sf::save_find(b, &reqs, 0, name, lay));
     }
 
-    /// View › View as Form / List / Table.
+    /// View › View as Form / List / Table and the toolbar's buttons. The file
+    /// keeps the view, as the layout's default one.
+    ///
+    /// Measured in FileMaker Pro 26.0.1: in Find mode too, and the last
+    /// choice counts, in whatever window. What a script sets is not kept, nor
+    /// a view chosen while it shows already.
+    pub(crate) fn choose_view(&mut self, v: View) {
+        let shown = self.doc.as_ref().and_then(|d| d.layouts.get(self.layout));
+        if self.view != v
+            && let Some(lid) = shown.map(|l| l.id)
+            && self.keeps_layout(lid)
+            && let Some(d) = self.doc.as_mut()
+        {
+            let all = d.layouts.iter_mut().chain(&mut d.db.layouts);
+            for l in all.filter(|l| l.id == lid && l.default_view() != v as usize) {
+                l.set_default_view(v as usize);
+                self.dirty = true;
+            }
+        }
+        self.set_view(v);
+    }
+
+    /// Switches the view; the file does not keep it.
     pub(crate) fn set_view(&mut self, v: View) {
         if self.view != v {
             self.view = v;
