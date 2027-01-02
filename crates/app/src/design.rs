@@ -9206,7 +9206,7 @@ pub(crate) mod tests {
             let o = l.objects.iter().find(|o| o.text.as_deref() == Some(text));
             let o = o.unwrap_or_else(|| panic!("{text:?} not saved"));
             assert_eq!(o.text_flags, Some(flags), "{text:?}");
-            assert_eq!(o.wraps(), Some(false), "{text:?}");
+            assert_eq!(o.wraps(), Some(flags != 0), "{text:?}");
         }
         let two = l
             .objects

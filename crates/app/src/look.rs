@@ -489,8 +489,8 @@ impl Look {
         let clip = r
             .expand2(Vec2::new(across, 0.0))
             .with_max_y(self.content_rect(r).bottom());
-        // A text read with bit `02` wraps inside the content width; without
-        // a stored 7.1, one line per paragraph as before.
+        // A text read with bit `02` or `08` wraps inside the content width;
+        // without a stored 7.1, one line per paragraph as before.
         let text = o.text.as_deref().unwrap_or("");
         let runs = (o.char_runs(), o.paragraph_aligns());
         let wrap = o.wraps() == Some(true);

@@ -2306,8 +2306,8 @@ fn paint_box(out: &mut Out, lk: &Look, r: Rect) {
 /// bold, italic, underline and strikethrough.
 fn paint_styled(out: &mut Out, lk: &Look, r: Rect, o: &LayoutObject, f: impl Fn(&str) -> String) {
     let text = o.text.as_deref().unwrap_or("");
-    // LAY-09 v1.7 §2.5 (P09): bit 02 wraps; without a stored 7.1, one
-    // line per paragraph as before. A button's label always wraps.
+    // LAY-09 v1.7 §2.5 (P09): bits 02 and 08 wrap; without a stored 7.1,
+    // one line per paragraph as before. A button's label always wraps.
     let wrap = match o.wraps() {
         Some(true) => Wrap::Object,
         _ if matches!(o.kind, 10 | 14) => Wrap::Field,

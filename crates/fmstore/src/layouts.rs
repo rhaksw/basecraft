@@ -3419,8 +3419,8 @@ pub fn text_flags_for(text: &str) -> u64 {
 
 /// LAY-09 v1.5 §2.5: bit `08` of a text object's 7.1, « this text holds
 /// placeholders »; its merge fields, variables and symbols are replaced
-/// only with it (`<TextObj flags>` on the clipboard). Bit `02`
-/// ([`TEXT_WRAP`]) is kept as read.
+/// only with it (`<TextObj flags>` on the clipboard). The text wraps with
+/// it, as with bit `02` ([`TEXT_WRAP`]), which is kept as read.
 pub const TEXT_PLACEHOLDERS: u64 = 8;
 
 /// LAY-09 v1.11 §2.1.4 (P24): bits `20` and `80` of 7.1, set with
@@ -3429,8 +3429,9 @@ pub const TEXT_PLACEHOLDERS: u64 = 8;
 pub const TEXT_CALC: u64 = 0xA0;
 
 /// LAY-09 v1.7 §2.5 (P09): bit `02` of 7.1, « the text wraps inside the
-/// object's width »; without it the text stays on one line. No part in
-/// placeholders (P08). 🔸 Which gesture sets it is unknown.
+/// object's width »; without it and without [`TEXT_PLACEHOLDERS`] the
+/// text stays on one line. No part in placeholders (P08). 🔸 Which gesture
+/// sets it is unknown.
 pub const TEXT_WRAP: u64 = 2;
 
 /// 7.1 of a text object's record, when stored.

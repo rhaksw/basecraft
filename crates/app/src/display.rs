@@ -230,8 +230,8 @@ pub fn render(
         .filter_map(|f| TrueType::parse(&f.data))
         .collect();
     let mut st = with_line(style(lk, o.kind), lk);
-    // LAY-09 v1.7 §2.5 (P09): without bit 02 a text read from a file
-    // stays on one line; BaseCraft's own (no 7.1) wraps as before.
+    // LAY-09 v1.7 §2.5 (P09): without bits 02 and 08 a text read from a
+    // file stays on one line; BaseCraft's own (no 7.1) wraps as before.
     st.one_line = o.wraps() == Some(false);
     // A button's one-word label too wide for its text box runs into the
     // padding, centred on it (CSS: a word is not broken), as long as it

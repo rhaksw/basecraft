@@ -512,12 +512,14 @@ impl LayoutObject {
 
     /// LAY-09 v1.7 §2.5 (P09): for a text object read from a file (7.1
     /// known), whether its text wraps inside the object's width (bit
-    /// `02`) or stays on one line; `None` for BaseCraft's own objects
-    /// with no 7.1, which keep their drawing.
+    /// `02`, or `08`, whatever the text holds: FileMaker Pro 26.0.1) or
+    /// stays on one line; `None` for BaseCraft's own objects with no 7.1,
+    /// which keep their drawing.
     pub fn wraps(&self) -> Option<bool> {
+        use fmstore::layouts::{TEXT_PLACEHOLDERS, TEXT_WRAP};
         self.text_flags
             .filter(|_| self.kind == kind::TEXT)
-            .map(|f| f & fmstore::layouts::TEXT_WRAP != 0)
+            .map(|f| f & (TEXT_WRAP | TEXT_PLACEHOLDERS) != 0)
     }
 
     /// LAY-09 v1.6 §2.5 (P07): whether a merge field written by name
