@@ -162,7 +162,7 @@ All notable changes to BaseCraft are listed here. The format follows
 - On a Mac, pages are printed with the margins stored in the file, or with the usual ones of the paper, as in FileMaker. Long lists break at the same rows. Thank you to [@rhaksw](https://github.com/rhaksw) (#167).
 - Layouts that began before FileMaker Pro 12 show and print their lines, fills and text positions as in FileMaker. Thank you to [@rhaksw](https://github.com/rhaksw) (#169).
 - Where a layout still has a field or table that was deleted, `<Field Missing>` or `<Table Missing>` stands in its place, on screen and on paper, as in FileMaker. Thank you to [@rhaksw](https://github.com/rhaksw) (#170).
-- Deleting a record, or emptying a container, also deletes its file when it is kept outside the database, as FileMaker does. This cannot be undone. The file stays while another record uses it, or when somebody changed it since.
+- Deleting a record or a table, or emptying a container, also deletes the files they keep outside the database, as FileMaker does. This cannot be undone. A file stays while another record uses it, or when somebody changed it since.
 - In Layout mode, double-clicking a popover button shows its popover and opens its setup, and only one popover is shown at a time, as in FileMaker.
 - Large files with charts open much faster and take much less memory, and a clone is saved without reading the records first. Thank you to [@GuenterBorg](https://github.com/GuenterBorg) for finding both (#2).
 - Functions: a variable that is given an error holds `?` and the error, instead of keeping its old value. If and Case take the text `?` as true.

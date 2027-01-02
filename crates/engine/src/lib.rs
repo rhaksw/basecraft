@@ -505,6 +505,10 @@ pub struct Database {
     /// container files ([`Database::outside_container_folders`]).
     pub container_folders: Vec<std::path::PathBuf>,
     pub open_folders: OpenFolders,
+    /// The containers kept outside by tables deleted since the last save, as
+    /// (table, id, container): their files go with it
+    /// ([`Database::delete_unused_container_files`]).
+    pub dropped_containers: Vec<(u32, u32, Stored)>,
     /// The file is protected with encryption at rest (FORMAT.md §17): new
     /// secure-storage containers then take AES-256 keys (`REMO` flag 2).
     pub encrypted_at_rest: bool,
@@ -1282,6 +1286,7 @@ impl Database {
             base_folder: fmstore::containers::base_folder(file.bytes()).unwrap_or_default(),
             container_dir: None,
             container_folders: Vec::new(),
+            dropped_containers: Vec::new(),
             open_folders: OpenFolders {
                 fields: open_folders(file, &schema)?,
                 other_bases: fmstore::containers::base_folders(file.bytes())
@@ -1564,6 +1569,16 @@ impl Database {
         fresh.access.layout = self.access.layout;
         fresh.access.read_only = self.access.read_only;
         fresh.access.hosted = self.access.hosted;
+        fresh.dropped_containers = std::mem::take(&mut self.dropped_containers);
+        for t in self.tables.iter_mut() {
+            let own = fmp12::graph::external_source(t.id).is_none();
+            if own && !fresh.tables.iter().any(|x| x.id == t.id) {
+                let all = std::mem::take(&mut t.containers).into_iter();
+                let outside = all.filter(|(_, s)| s.streams.contains_key(b"REMO"));
+                let dropped = outside.map(|(id, s)| (t.id, id, s));
+                fresh.dropped_containers.extend(dropped);
+            }
+        }
         // Where container files lie, and what the user agreed to.
         fresh.container_dir = self.container_dir.take();
         fresh.container_folders = std::mem::take(&mut self.container_folders);
@@ -1933,7 +1948,7 @@ impl Database {
 
     /// Deletes the files of the containers that nothing holds any more, as
     /// FileMaker does when a record is deleted or a container emptied
-    /// (REC-08 v1.10 §2.5.1), and the folders this leaves empty. To be
+    /// (REC-08 v1.10 §2.5.1) or a table deleted (v1.12 §2.5.3), and the folders this leaves empty. To be
     /// called once the database, in folder `dir`, was written as `saved`,
     /// while no change can be taken back: no record or transaction is open.
     ///
@@ -1941,8 +1956,6 @@ impl Database {
     /// names it, it has the content the container says, and it lies in a
     /// folder the user agreed to. One that can't be deleted stays. Returns
     /// whether a container went.
-    // A deleted table's files stay, by choice (GAPS 93): FileMaker deletes them
-    // (REC-08 v1.12 §2.5.3).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn delete_unused_container_files(
         &mut self,
@@ -1973,6 +1986,11 @@ impl Database {
                 let kept = fmp12::containers::read(saved, t.id)?;
                 unused.retain(|id| !kept.contains_key(id));
                 gone.extend(unused.iter().filter_map(|id| t.containers.remove(id)));
+            }
+        }
+        for (t, id, s) in std::mem::take(&mut self.dropped_containers) {
+            if !fmp12::containers::read(saved, t)?.contains_key(&id) {
+                gone.push(s);
             }
         }
         // With what the file holds, unless it is a secure one.

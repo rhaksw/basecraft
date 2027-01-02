@@ -647,6 +647,64 @@ fn files_nothing_holds_are_deleted() {
     }
 }
 
+/// REC-08 v1.12 §2.5.3 (X23, X24): the files outside of a deleted table go
+/// once that is saved, and no other.
+#[test]
+fn a_deleted_tables_files_are_deleted() {
+    for storage in [
+        Storage::Open,
+        Storage::Secure {
+            fewer_folders: false,
+        },
+    ] {
+        let secure = storage != Storage::Open;
+        let dir = scratch(&format!("fix-table-{secure}"));
+        let plain = fmp12::File::open(FIX).unwrap();
+        let from = Storage::Secure {
+            fewer_folders: false,
+        };
+        let bytes = set_field_storage(&plain, from, storage).unwrap();
+        let mut file = fmp12::File::from_bytes(bytes).unwrap();
+        let mut db = Database::load(&file).unwrap();
+        let (t, f) = (db.tables[0].id, db.tables[0].fields[0].id);
+        let all: Vec<usize> = (0..db.tables[0].records.len()).collect();
+        db.delete_records(t, &all);
+        db.add_table(&mut file, "Other").unwrap();
+        for name in ["one.txt", "two.txt", "three.txt"] {
+            let r = db.new_record(t).unwrap();
+            db.insert_file(t, r, f, 1, name, name.into());
+        }
+        let save = |db: &mut Database, file: &mut fmp12::File| {
+            *file = file.replaced(db.save(file).unwrap()).unwrap();
+            db.write_external_containers(&dir).unwrap();
+            db.containers_placed();
+        };
+        save(&mut db, &mut file);
+        let there = files(&dir);
+        assert_eq!(there.len(), 3, "{storage:?}");
+        // The file as opened again, with a file that isn't the database's
+        // and one that somebody changed.
+        db = Database::load(&file).unwrap();
+        let mine = there[0].with_file_name("mine.txt");
+        std::fs::write(&mine, "mine").unwrap();
+        std::fs::write(&there[2], "theirs").unwrap();
+        let old = fmp12::File::from_bytes(file.bytes().to_vec()).unwrap();
+        db.delete_table(&mut file, t, true).unwrap();
+        db.add_table(&mut file, "Third").unwrap();
+        // The table is still in the file as it was: nothing goes.
+        let mut early = db.clone();
+        early.delete_unused_container_files(&old, &dir).unwrap();
+        assert_eq!(files(&dir).len(), 4, "{storage:?}");
+        save(&mut db, &mut file);
+        assert_eq!(files(&dir).len(), 4, "{storage:?}");
+        db.delete_unused_container_files(&file, &dir).unwrap();
+        let mut left = vec![mine, there[2].clone()];
+        left.sort();
+        assert_eq!(files(&dir), left, "{storage:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 /// The files in `dir` and its folders.
 fn files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();

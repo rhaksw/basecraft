@@ -523,6 +523,7 @@ impl Remote {
                 ..Default::default()
             },
             custom_functions: Default::default(),
+            dropped_containers: Vec::new(),
             base_folder: String::new(),
             container_dir: None,
             container_folders: Vec::new(),
