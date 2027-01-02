@@ -187,6 +187,18 @@ pub fn references(src: &str, custom: Bodies) -> Vec<(Option<String>, String)> {
     refs.into_iter().map(|r| (r.table, r.name)).collect()
 }
 
+/// Those the formula names itself, and those that keep its result from being
+/// stored (see [`cal01::recalc::named`]).
+#[allow(clippy::type_complexity)]
+pub fn named(
+    src: &str,
+    custom: Bodies,
+) -> (Vec<(Option<String>, String)>, Vec<(Option<String>, String)>) {
+    let (named, plain) = walked(src, custom, cal01::recalc::named).unwrap_or_default();
+    let pairs = |v: Vec<cal01::recalc::Ref>| v.into_iter().map(|r| (r.table, r.name)).collect();
+    (pairs(named), pairs(plain))
+}
+
 /// Whether a stored formula, or a custom function it calls, uses `Self`
 /// (not in a comment or a text).
 pub fn reads_self(src: &str, custom: Bodies) -> bool {

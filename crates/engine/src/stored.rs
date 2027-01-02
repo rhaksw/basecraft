@@ -18,7 +18,7 @@ use cal01::recalc::{self, Node, Ref, Slots, Why};
 use calc::Value;
 use fmp12::schema::{DataType, FieldKind};
 
-use crate::{Database, RecordContext, Scope, rep_key, repetitions, split_rep_key, values_print};
+use crate::{Basis, Database, RecordContext, Scope, rep_key, repetitions, split_rep_key};
 
 /// The recalculation models of a database's tables, built when first
 /// needed. A schema change loads a new [`Database`], with none.
@@ -87,10 +87,6 @@ pub(crate) struct Plan {
     /// By field, [`Database::only_data`], and [`Database::only_records`].
     steady: Mutex<HashMap<u32, (bool, bool)>>,
 }
-
-/// [`crate::Record::calc_basis`] of a record read from a file: FileMaker
-/// stored its results.
-pub const FROM_FILE: u64 = 0;
 
 /// The name of table 0 in a model: no occurrence's.
 const OWN: &str = "\u{1}";
@@ -168,11 +164,33 @@ impl Plan {
                         Ref { table: to, name }
                     })
                     .collect();
+                // (Those of another table: known from `refs`.)
+                let (named, plain) = calc::parser::named(src, &custom);
+                let links = named.iter().filter_map(|r| r.0.as_deref());
+                let links = links.filter(|o| !own(o, f)).filter_map(|o| db.to_named(o));
+                let links = links.filter_map(|o| db.link_keys(f.context, o.id));
+                let links = links.flatten().filter_map(|k| t.field(k));
+                let keys = links.map(|k| Ref {
+                    table: None,
+                    name: k.name.clone(),
+                });
+                let keys = keys.collect();
+                let refs_of = |v: Vec<(Option<String>, String)>| {
+                    let v = v.into_iter();
+                    v.map(|(to, name)| Ref {
+                        table: to.filter(|o| !own(o, f)),
+                        name,
+                    })
+                    .collect()
+                };
                 recalc::Calc {
                     formula: String::new(),
                     // The engine evaluates the formula itself.
                     expr: cal01::Expr::Lit(cal01::Value::empty()),
                     refs,
+                    named: refs_of(named),
+                    plain: refs_of(plain),
+                    keys,
                     elsewhere: calc::parser::reads_elsewhere(src, &custom),
                     store: f.def.stored(),
                     skip_empty: f.def.store_options().skip_if_refs_empty(),
@@ -422,18 +440,20 @@ impl Database {
         self.plan(table).later.get(&field).map(|x| x.0)
     }
 
-    /// Whether a record keeps results (`Some`), and whether they are
-    /// those of its values (`Some(true)`, see [`crate::Record::calc_basis`]).
-    fn kept(&self, table: u32, record: usize) -> Option<bool> {
+    /// When a record keeps results, the fields changed since they were made.
+    fn changed_since(&self, table: u32, record: usize) -> Option<Vec<u32>> {
         let r = self.table(table)?.records.get(record)?;
-        let basis = r.calc_basis?;
-        Some(basis == FROM_FILE || basis == values_print(&r.values))
+        let keys = (r.calc_basis != Basis::None).then(|| r.calc_basis.changed(&r.values))?;
+        Some(keys.into_iter().map(|k| split_rep_key(k).0).collect())
     }
 
     /// Whether record `record` keeps the result of calculation `field`
     /// (read, not evaluated: CAL-03 §2.2).
     pub(crate) fn holds(&self, table: u32, record: usize, field: u32) -> bool {
-        self.kept(table, record) == Some(true) && self.is_stored(table, field)
+        self.is_stored(table, field)
+            && self.changed_since(table, record).is_some_and(|c| {
+                c.is_empty() || !self.stored_dependents(table, &c).contains(&field)
+            })
     }
 
     /// Whether records keep the results of calculation `field`.
@@ -553,19 +573,19 @@ impl Database {
     fn run(&mut self, plan: &Plan, table: u32, record: usize, order: &[usize], why: Why) {
         // Never what the account sees: the results are the file's.
         let _file = crate::access::ForFile::enter();
-        let basis = |db: &mut Self, b: fn(&crate::Record) -> u64| {
+        let basis = |db: &mut Self, b: fn(&crate::Record) -> Basis| {
             if let Some(r) = db
                 .tables
                 .iter_mut()
                 .find(|t| t.id == table)
                 .and_then(|t| t.records.get_mut(record))
             {
-                r.calc_basis = Some(b(r));
+                r.calc_basis = b(r);
             }
         };
         // Meanwhile its results are read as they are (a cycle evaluated
         // on read would not end).
-        basis(self, |_| FROM_FILE);
+        basis(self, |_| Basis::File);
         if !order.is_empty() {
             let m = plan.model.lock().unwrap_or_else(PoisonError::into_inner);
             let mut rec = Rec {
@@ -576,15 +596,15 @@ impl Database {
             };
             m.recompute_in(0, order, why, &mut rec);
         }
-        basis(self, |r| values_print(&r.values));
+        basis(self, |r| Basis::of(&r.values));
     }
 
     /// The value keys `keys` of a record changed: the stored calculations
-    /// depending on them are evaluated again, in order (CAL-03 §2.1); all
-    /// of them when the record changed otherwise since. A record that
+    /// depending on them, and on those changed otherwise since, are
+    /// evaluated again, in order (CAL-03 §2.1). A record that
     /// keeps no results (built in code) has nothing to do.
     pub(crate) fn recalc(&mut self, table: u32, record: usize, keys: &[u32]) {
-        let Some(current) = self.kept(table, record) else {
+        let Some(mut fields) = self.changed_since(table, record) else {
             return;
         };
         if keys.is_empty() {
@@ -594,10 +614,8 @@ impl Database {
         if plan.stored.is_empty() {
             return;
         }
-        if !current {
-            return self.run(&plan, table, record, &plan.all, Why::Change);
-        }
-        let order = plan.order(keys.iter().map(|k| split_rep_key(*k).0));
+        fields.extend(keys.iter().map(|k| split_rep_key(*k).0));
+        let order = plan.order(fields);
         self.run(&plan, table, record, &order, Why::Change);
     }
 
@@ -630,9 +648,12 @@ impl Database {
         let order = plan.order(fields.iter().copied());
         let n = self.table(table).map_or(0, |t| t.records.len());
         for record in 0..n {
-            match self.kept(table, record) {
-                Some(true) => self.run(&plan, table, record, &order, Why::Define),
-                Some(false) => self.run(&plan, table, record, &plan.all, Why::Define),
+            match self.changed_since(table, record) {
+                Some(c) if c.is_empty() => self.run(&plan, table, record, &order, Why::Define),
+                Some(c) => {
+                    let order = plan.order(c.into_iter().chain(fields.iter().copied()));
+                    self.run(&plan, table, record, &order, Why::Define);
+                }
                 None => {}
             }
         }

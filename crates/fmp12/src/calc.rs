@@ -341,6 +341,29 @@ pub fn fields(tokens: &[u8]) -> Result<Vec<(u32, u32)>, Error> {
     Ok(fields)
 }
 
+/// Those of [`fields`] named elsewhere than first in `Lookup`, `LookupNext`
+/// or `GetNthRecord`: a related one keeps the result from being stored
+/// (SCH-03 v1.10 §2.15, AE17).
+pub fn plain_fields(tokens: &[u8]) -> Result<Vec<(u32, u32)>, Error> {
+    let toks = fmformula::decode(tokens, Form::Source)?;
+    let toks: Vec<&Tok> = toks.iter().filter(|t| !t.is_trivia()).collect();
+    let fetch = |t: &Tok| match t {
+        Tok::Function { code, .. } => fmformula::codes::function_name(*code)
+            .is_some_and(|n| ["Lookup", "LookupNext", "GetNthRecord"].contains(&n)),
+        _ => false,
+    };
+    let mut fields = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        let first = i >= 2 && matches!(toks[i - 1], Tok::LParen) && fetch(toks[i - 2]);
+        if let Tok::Field { r, .. } = t
+            && !first
+        {
+            fields.push((to_of(r.occurrence), r.field));
+        }
+    }
+    Ok(fields)
+}
+
 /// Key 6 of a stored source form (key 5). Scripts keep only key 5 in
 /// memory ([`crate::scripts::Calc`]); the writer derives key 6 with this.
 pub fn compiled(tokens: &[u8]) -> Result<Vec<u8>, CompileError> {

@@ -52,6 +52,16 @@ pub fn references(expr: &Expr, loc: &'static LocaleElements, ctx: &dyn Context) 
     walk(expr, loc, ctx).out
 }
 
+/// Those of [`references`] that the formula names itself, not in the custom
+/// functions it calls: a stored calculation is evaluated again when one of
+/// them is set, and no other (SCH-03 v1.10 §2.15, AE17 to AE24). And of
+/// these, those named elsewhere than first in `Lookup`, `LookupNext` or
+/// `GetNthRecord`: a related one keeps the result from being stored.
+pub fn named(expr: &Expr, loc: &'static LocaleElements, ctx: &dyn Context) -> (Vec<Ref>, Vec<Ref>) {
+    let w = walk(expr, loc, ctx);
+    (w.named, w.plain)
+}
+
 /// Whether `expr`, or a custom function it calls, uses `Self`.
 pub fn reads_self(expr: &Expr, loc: &'static LocaleElements, ctx: &dyn Context) -> bool {
     walk(expr, loc, ctx).reads_self
@@ -71,6 +81,10 @@ fn walk<'a>(expr: &Expr, loc: &'static LocaleElements, ctx: &'a dyn Context) -> 
         ctx,
         seen: Vec::new(),
         out: Vec::new(),
+        named: Vec::new(),
+        plain: Vec::new(),
+        inside: false,
+        fetched: false,
         reads_self: false,
         elsewhere: false,
     };
@@ -83,20 +97,34 @@ struct Walk<'a> {
     ctx: &'a dyn Context,
     seen: Vec<String>,
     out: Vec<Ref>,
+    named: Vec<Ref>,
+    plain: Vec<Ref>,
+    /// In a custom function's body.
+    inside: bool,
+    /// At the first parameter of `Lookup`, `LookupNext`, `GetNthRecord`.
+    fetched: bool,
     reads_self: bool,
     elsewhere: bool,
 }
 
 impl Walk<'_> {
     fn expr(&mut self, e: &Expr) {
+        let fetched = std::mem::take(&mut self.fetched);
         match e {
             Expr::Field { table, name } => {
                 let r = Ref {
                     table: table.clone(),
                     name: name.clone(),
                 };
-                if !self.out.contains(&r) {
-                    self.out.push(r);
+                let (own, plain) = (!self.inside, !self.inside && !fetched);
+                for (list, on) in [
+                    (&mut self.named, own),
+                    (&mut self.plain, plain),
+                    (&mut self.out, true),
+                ] {
+                    if on && !list.contains(&r) {
+                        list.push(r.clone());
+                    }
                 }
             }
             Expr::Lit(_) | Expr::LetRef(_) | Expr::Get(_) => {}
@@ -118,7 +146,11 @@ impl Walk<'_> {
                 self.elsewhere |= (OTHERS.contains(name)
                     || crate::parse::AGGREGATES.contains(name))
                     && args.iter().any(is_field);
-                args.iter().for_each(|a| self.expr(a));
+                for (i, a) in args.iter().enumerate() {
+                    self.fetched =
+                        i == 0 && matches!(*name, "Lookup" | "LookupNext" | "GetNthRecord");
+                    self.expr(a);
+                }
             }
             Expr::Custom { name, args } => {
                 // It may give the field to an aggregate.
@@ -132,7 +164,9 @@ impl Walk<'_> {
                 if let Some(cf) = self.ctx.custom_function(name)
                     && let Ok(body) = parse_function(&cf.body, &cf.params, self.loc, self.ctx)
                 {
+                    let outer = std::mem::replace(&mut self.inside, true);
                     self.expr(&body);
+                    self.inside = outer;
                 }
             }
             Expr::Let(defs, body) => {
@@ -173,6 +207,13 @@ pub struct Calc {
     pub formula: String,
     pub expr: Expr,
     pub refs: Vec<Ref>,
+    /// [`named`]: those the formula names, and those that keep its result
+    /// from being stored.
+    pub named: Vec<Ref>,
+    pub plain: Vec<Ref>,
+    /// The record's own match fields of the related ones named, where the
+    /// model has no links.
+    pub keys: Vec<Ref>,
     /// [`reads_elsewhere`].
     pub elsewhere: bool,
     /// The storage option: false for *Do not store calculation results*.
@@ -340,6 +381,7 @@ impl Db {
                 let ctx = self.ctx(t, None, &[]).with_extra(name);
                 let expr = parse(formula, self.loc, &ctx).map_err(DefineError::Syntax)?;
                 let refs = references(&expr, self.loc, &ctx);
+                let (named, plain) = named(&expr, self.loc, &ctx);
                 let elsewhere = reads_elsewhere(&expr, self.loc, &ctx);
                 let own = |r: &Ref| {
                     r.table
@@ -353,6 +395,9 @@ impl Db {
                     formula: formula.into(),
                     expr,
                     refs,
+                    named,
+                    plain,
+                    keys: Vec::new(),
                     elsewhere,
                     store,
                     skip_empty,
@@ -392,7 +437,7 @@ impl Db {
         let own = self.tables[t].name.clone();
         if let Some(c) = self.tables[t].fields[f].calc.as_mut() {
             let related = c
-                .refs
+                .plain
                 .iter()
                 .any(|r| r.table.as_deref().is_some_and(|o| !same(o, &own)));
             c.listed_unstored = !c.store || related;
@@ -519,9 +564,12 @@ impl Db {
         let Some(c) = self.calc((t, f)) else {
             return s.empty();
         };
+        // AE22: a stored one that names no field, while its custom functions
+        // read some, is never evaluated.
+        let of = if why == Why::Read { &c.refs } else { &c.named };
         let skip = c.skip_empty
             && !c.refs.is_empty()
-            && c.refs
+            && of
                 .iter()
                 .all(|r| s.field(r, rep, pending).is_some_and(|v| s.is_empty(&v)));
         if skip && why != Why::Change && !c.elsewhere {
@@ -611,29 +659,39 @@ impl Db {
     }
 
     /// Whether a calculation is stored: its option, unless it references
-    /// a related field, a global field or an unstored calculation (§2.2).
+    /// a related field, a global field or an unstored calculation (§2.2)
+    /// itself ([`named`]).
     /// A cycle does not make its members unstored.
     pub fn stored(&self, n: Node) -> bool {
         self.calc(n).is_some()
-            && self.all_reached(n, |m, c| {
-                let fd = &self.tables[m.0].fields[m.1];
-                m.0 == n.0 && !(fd.global && m != n) && c.is_none_or(|c| c.store)
-            })
+            && self.all_reached(
+                n,
+                |c| &c.plain,
+                |m, c| {
+                    let fd = &self.tables[m.0].fields[m.1];
+                    m.0 == n.0 && !(fd.global && m != n) && c.is_none_or(|c| c.store)
+                },
+            )
     }
 
     /// Whether `ok` holds for `n` and all it references, directly or
     /// through calculations of its table. (A loop: a chain of calculations
     /// may be as long as the table has fields.)
-    fn all_reached(&self, n: Node, ok: impl Fn(Node, Option<&Calc>) -> bool) -> bool {
+    fn all_reached(
+        &self,
+        n: Node,
+        refs: impl Fn(&Calc) -> &Vec<Ref>,
+        ok: impl Fn(Node, Option<&Calc>) -> bool,
+    ) -> bool {
         let (mut todo, mut seen) = (vec![n], HashSet::from([n]));
         while let Some(m) = todo.pop() {
             let c = self.calc(m);
             if !ok(m, c) {
                 return false;
             }
-            let refs = c.filter(|_| m.0 == n.0).into_iter().flat_map(|c| &c.refs);
-            let refs = refs.filter_map(|r| self.resolve(m.0, r));
-            todo.extend(refs.filter(|r| seen.insert(*r)));
+            let next = c.filter(|_| m.0 == n.0).into_iter().flat_map(&refs);
+            let next = next.filter_map(|r| self.resolve(m.0, r));
+            todo.extend(next.filter(|r| seen.insert(*r)));
         }
         true
     }
@@ -650,7 +708,7 @@ impl Db {
             if !self.stored(n) {
                 w |= 0x0002;
             }
-            if self.all_reached(n, |m, c| m.0 != n.0 || c.is_some()) {
+            if self.all_reached(n, |c| &c.refs, |m, c| m.0 != n.0 || c.is_some()) {
                 w |= 0x0008;
             }
         }
@@ -669,12 +727,16 @@ impl Db {
     /// The fields a calculation depends on: its references and, for a
     /// related field, the match fields of the relationship, which decide
     /// the related records (R5: changing `a` changes `rel::v`).
-    pub fn deps(&self, (t, f): Node) -> Vec<Node> {
+    pub fn deps(&self, n: Node) -> Vec<Node> {
+        self.deps_by(n, |c| &c.refs)
+    }
+
+    fn deps_by(&self, (t, f): Node, refs: impl Fn(&Calc) -> &Vec<Ref>) -> Vec<Node> {
         let Some(c) = self.calc((t, f)) else {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for r in &c.refs {
+        for r in refs(c).iter().chain(&c.keys) {
             let Some(n) = self.resolve(t, r) else {
                 continue;
             };
@@ -691,7 +753,7 @@ impl Db {
 
     /// Every calculation depending, directly or through other
     /// calculations, on `n` (and `n` itself if a calculation), in
-    /// evaluation order.
+    /// evaluation order: by what their formulas name ([`named`]).
     pub fn dependents(&self, n: Node) -> Vec<Node> {
         let calcs = self.calcs();
         let mut set = vec![n];
@@ -699,7 +761,12 @@ impl Db {
         loop {
             let before = set.len();
             for &c in &calcs {
-                if !set.contains(&c) && self.deps(c).iter().any(|d| set.contains(d)) {
+                if !set.contains(&c)
+                    && self
+                        .deps_by(c, |c| &c.named)
+                        .iter()
+                        .any(|d| set.contains(d))
+                {
                     set.push(c);
                 }
             }

@@ -1270,3 +1270,69 @@ fn calculations_on_a_serial_on_commit_and_on_a_stamp() {
     assert_eq!((follows, kept.as_str()), (now, old));
     assert_eq!(all(&db), ["1", "1", "1"]);
 }
+
+/// SCH-03 v1.10 §2.15, AE17 to AE24: a related field read through Lookup,
+/// LookupNext, GetNthRecord or a custom function leaves a calculation
+/// stored, and only a field that the formula names, or the match field,
+/// evaluates it again.
+#[test]
+fn a_stored_calculation_follows_what_it_names() {
+    let (mut file, mut db, products) = new_file();
+    let num = |n: &str| FieldSpec::new(n, DataType::Number);
+    let p = add(&mut db, &mut file, products, &[num("Id"), num("kn")]);
+    let lines = db.add_table(&mut file, "Lines").unwrap();
+    let own = [num("ClientId"), num("fn"), num("ft")];
+    let mut l = add(&mut db, &mut file, lines, &own);
+    let to = |t: u32| db.occurrences.iter().find(|o| o.base_table == t).unwrap();
+    let (pto, lto) = (to(products).clone(), to(lines).clone());
+    let rel = RelationshipSpec::equal(lto.id, l[0], pto.id, p[0]);
+    db.add_relationship(&mut file, &rel).unwrap();
+    let price = format!("{}::kn", pto.name);
+    for (name, param, formula) in [
+        ("rate", "q", format!("q * {price}")),
+        ("same", "x", format!("x + {}::fn", lto.name)),
+    ] {
+        let spec = fmp12::schema_edit::CustomFunctionSpec {
+            name: name.into(),
+            params: vec![param.into()],
+            formula,
+            ..Default::default()
+        };
+        db.add_custom_function(&mut file, &spec).unwrap();
+    }
+    let calc = |n: &str, f: &str| FieldSpec::calculated(n, DataType::Number, f);
+    let more = [
+        calc("cL", &format!("Lookup ( {price} )")),
+        calc("cLN", &format!("LookupNext ( {price} ; Lower )")),
+        calc("cG", &format!("GetNthRecord ( {price} ; 1 )")),
+        calc("cR", "rate ( fn )"),
+        calc("cSA", "same ( 1 )"),
+        calc("cD", &price),
+    ];
+    l.extend(add(&mut db, &mut file, lines, &more));
+    let stored = |db: &Database, f: u32| db.table(lines).unwrap().field(f).unwrap().def.stored();
+    let kept: Vec<bool> = l[3..].iter().map(|f| stored(&db, *f)).collect();
+    assert_eq!(kept, [true, true, true, true, true, false]);
+    let item = db.new_record(products).unwrap();
+    db.set_values(products, item, &[(p[0], "71".into()), (p[1], "10".into())]);
+    let r = db.new_record(lines).unwrap();
+    db.set_values(lines, r, &[(l[0], "71".into()), (l[1], "3".into())]);
+    let read = |db: &Database| {
+        let v = |i: usize| db.value(lines, r, l[i]).to_text();
+        assert_eq!((v(3), v(3)), (v(4), v(5)));
+        [v(3), v(6), v(8)]
+    };
+    assert_eq!(read(&db), ["10", "30", "10"]);
+    let first = db.value(lines, r, l[7]).to_text();
+    db.set_values(products, item, &[(p[1], "12".into())]);
+    assert_eq!(read(&db), ["10", "30", "12"]);
+    db.set_values(lines, r, &[(l[2], "1".into())]);
+    assert_eq!(read(&db), ["10", "30", "12"]);
+    db.set_values(lines, r, &[(l[1], "4".into())]);
+    assert_eq!(read(&db), ["10", "48", "12"]);
+    // The match field, set to the same value.
+    db.set_values(lines, r, &[(l[0], "71".into())]);
+    assert_eq!(read(&db), ["12", "48", "12"]);
+    // It names no field: what it was at the creation stays.
+    assert_eq!(db.value(lines, r, l[7]).to_text(), first);
+}

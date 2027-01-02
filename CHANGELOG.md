@@ -126,6 +126,7 @@ All notable changes to BaseCraft are listed here. The format follows
 - In a read-only file, New Record, Duplicate Record and the Delete commands are greyed, as in FileMaker. Thank you to [@rhaksw](https://github.com/rhaksw) (#162).
 - Related records are deleted after the record's saved values, not after those still being typed, and a record that was never saved deletes none. Delete Record in an active portal row deletes that row's record.
 - Auto-enter calculations follow changes made to a relationship's match field, to another calculation they read, or to a serial number given on commit.
+- A calculation that reads a related field through Lookup, LookupNext, GetNthRecord or a custom function can be stored, as in FileMaker. Its result then stays until a field that its formula names, or the relationship's match field, is set.
 - Replace All goes from the insertion point to the last or the first record, by the direction chosen, and All changes everything. The texts of the script step Perform Find/Replace can be edited, and they are kept when the step is copied and pasted.
 - Save Records as PDF can add its pages to an existing file, by script too, and the script editor has the option.
 - After `==`, `*` and `@` in a text field stand for themselves, so an exact mail address can be found. Thank you to [@rhaksw](https://github.com/rhaksw) (#164).

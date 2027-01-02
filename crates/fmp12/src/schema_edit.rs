@@ -3143,8 +3143,8 @@ impl Editor {
                 let mut o = names.occurrences.iter();
                 o.any(|o| o.id == to && o.base_table == t)
             };
-            if (c.fields.iter()).any(|(to, fid)| *to != fctx && !one || here(*to) && unstored(fid))
-            {
+            let named = calc::plain_fields(&c.tokens).unwrap_or_else(|_| c.fields.clone());
+            if (named.iter()).any(|(to, fid)| *to != fctx && !one || here(*to) && unstored(fid)) {
                 options[9] |= 0x02;
             }
             if options[9] & 0x02 != 0 {

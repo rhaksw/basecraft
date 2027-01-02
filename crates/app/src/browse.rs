@@ -127,6 +127,9 @@ type Requests = Vec<(BTreeMap<u32, String>, bool)>;
 /// One sort key of the dialog: field ([`SortedBy::id`]) and order.
 type Key = (u32, SortOrder);
 
+/// A version of the file's bytes, and the account.
+type FindsOf = (usize, usize, u32);
+
 /// The sort key by field `id` ([`SortedBy::id`]) of a found set of
 /// occurrence `to`.
 pub(crate) fn sort_key(to: u32, id: u32, order: SortOrder) -> SortKey {
@@ -296,7 +299,7 @@ pub struct Dialogs {
     find_session: sf::FindSession,
     /// The finds of the open file, read once per version of its bytes
     /// (the menu bar is built every frame).
-    finds_cache: std::cell::RefCell<Option<((usize, usize, u32), sf::Finds)>>,
+    finds_cache: std::cell::RefCell<Option<(FindsOf, sf::Finds)>>,
     /// Values of the current record before its first change (Revert).
     pub(crate) snapshot: Option<(u32, usize, engine::Record)>,
     /// The Sort dialog a script opened was closed: OK or not.

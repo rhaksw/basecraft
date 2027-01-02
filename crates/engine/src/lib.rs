@@ -51,7 +51,7 @@ pub use fmp12::containers::Stored;
 pub use fmp12::schema::{rep_key, split_rep_key};
 pub use joins::JoinIndexes;
 use joins::{Line, Target, in_order, joins};
-pub use stored::{FROM_FILE, Recalc};
+pub use stored::Recalc;
 pub use summary::{Measures, Summaries, groups, paginate, summarize, summarize_sorted, summary_at};
 pub use tracked::{Tracked, work};
 
@@ -88,13 +88,8 @@ pub struct Record {
     /// least one commit more than the file had).
     pub modifications: u32,
     /// Whether `values` holds the results of the stored calculations
-    /// (CAL-03): [`FROM_FILE`] as read from the file, else the
-    /// fingerprint of `values` when they were last evaluated here (a
-    /// record changed since without [`Database::set_values`] has its
-    /// calculations evaluated when read, and all evaluated again at its
-    /// next change). `None` for a record built in code
-    /// ([`Table::new_record`]): its calculations are evaluated when read.
-    pub calc_basis: Option<u64>,
+    /// (CAL-03).
+    pub calc_basis: Basis,
     /// APP-11: style runs of values stored styled, by value key. Each is
     /// made for its own text ([`Styled::text`]); a value changed since is
     /// read with the runs fitted to it ([`Table::styled`]).
@@ -822,6 +817,49 @@ fn values_print(values: &BTreeMap<u32, String>) -> u64 {
     fingerprint(&stored)
 }
 
+/// Which values the results a record holds were made from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Basis {
+    /// It holds none (a record built in code, [`Table::new_record`]): its
+    /// calculations are evaluated when read.
+    #[default]
+    None,
+    /// As read from the file.
+    File,
+    /// Those with these fingerprints, by key (the empty ones left out). The
+    /// calculations that depend on a value changed since, without
+    /// [`Database::set_values`], are evaluated when read, and again at the
+    /// record's next change.
+    Made(Box<[(u32, u32)]>),
+}
+
+impl Basis {
+    pub(crate) fn of(values: &BTreeMap<u32, String>) -> Basis {
+        Basis::Made(Self::prints(values).collect())
+    }
+
+    fn prints(values: &BTreeMap<u32, String>) -> impl Iterator<Item = (u32, u32)> {
+        let stored = values.iter().filter(|(_, s)| !s.is_empty());
+        stored.map(|(k, s)| (*k, fingerprint(s) as u32))
+    }
+
+    /// The keys of `values` changed since.
+    pub(crate) fn changed(&self, values: &BTreeMap<u32, String>) -> Vec<u32> {
+        let Basis::Made(was) = self else {
+            return Vec::new();
+        };
+        if Self::prints(values).eq(was.iter().copied()) {
+            return Vec::new();
+        }
+        let now: BTreeMap<u32, u32> = Self::prints(values).collect();
+        let was: BTreeMap<u32, u32> = was.iter().copied().collect();
+        let keys: std::collections::BTreeSet<u32> = now.keys().chain(was.keys()).copied().collect();
+        keys.into_iter()
+            .filter(|k| now.get(k) != was.get(k))
+            .collect()
+    }
+}
+
 /// The style runs of value `key` fitted to its new text `v` (APP-11:
 /// typing keeps the runs; a value replaced as a whole loses them).
 fn refit(styles: &mut BTreeMap<u32, Styled>, key: u32, v: &str) {
@@ -1161,7 +1199,7 @@ impl Database {
                         values,
                         modifications,
                         // FileMaker stores the results in the record.
-                        calc_basis: Some(FROM_FILE),
+                        calc_basis: Basis::File,
                         styles,
                         calc_styles: BTreeMap::new(),
                     })
@@ -3745,7 +3783,7 @@ impl Database {
         }
         if auto {
             // What lookups, auto-enter and stamps change too.
-            let before = rec.calc_basis.map(|_| rec.values.clone());
+            let before = (rec.calc_basis != Basis::None).then(|| rec.values.clone());
             self.auto_enter(table, record, &changed, &emptied, Enter::Set);
             self.touch(table, record);
             if let Some(before) = before

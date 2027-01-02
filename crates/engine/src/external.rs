@@ -448,10 +448,8 @@ impl Outside {
     fn record(&self, r: &mut Record, hidden: bool) {
         // Results stay those the file keeps, not made again from what is
         // left of the record.
-        if r.calc_basis
-            .is_some_and(|b| b == crate::values_print(&r.values))
-        {
-            r.calc_basis = Some(crate::stored::FROM_FILE);
+        if r.calc_basis != crate::Basis::None && r.calc_basis.changed(&r.values).is_empty() {
+            r.calc_basis = crate::Basis::File;
         }
         if hidden {
             r.values.clear();
