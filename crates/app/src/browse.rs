@@ -1037,23 +1037,28 @@ impl App {
         self.script_ui_frame(ctx);
     }
 
+    /// The last sort of occurrence `o`: the user's, else the order a script
+    /// gave.
+    fn last_order(&self, o: crate::Occ) -> Kept {
+        let script = || {
+            let last = self.last_sort.get(&o).into_iter().flatten();
+            Kept {
+                keys: last.map(|k| k.key).collect(),
+                blank_last: false,
+                keep: true,
+            }
+        };
+        self.kept_sorts.get(&o).cloned().unwrap_or_else(script)
+    }
+
     /// Opens the Sort Records dialog on the last sort order.
     pub fn open_sort(&mut self, for_script: bool) {
         if !for_script && !self.commit_then(|a| a.open_sort(false)) {
             return;
         }
         let Some(o) = self.occ() else { return };
-        // Else the order a script gave.
-        let scripts = || {
-            let last = self.last_sort.get(&o);
-            last.map_or_else(Vec::new, |s| s.iter().map(|k| k.key).collect())
-        };
-        let kept = self.kept_sorts.get(&o).cloned();
-        let keep = kept.as_ref().is_none_or(|k| k.keep || k.keys.is_empty());
-        let kept = kept.unwrap_or_else(|| Kept {
-            keys: scripts(),
-            ..Kept::default()
-        });
+        let kept = self.last_order(o);
+        let keep = kept.keep || kept.keys.is_empty();
         let order = SortedBy::all(o.0, &kept.keys);
         self.m5.sort = Some(SortDialog {
             order: order.iter().map(|k| (k.id(), k.key.order)).collect(),
@@ -1191,11 +1196,11 @@ impl App {
 
     /// The file closes, or the application ends: it keeps the front
     /// window's layout and, of each occurrence that window showed, the
-    /// records found and the current one, for the next opening. Only once
-    /// something else of it was written, as in FileMaker: a file that was
-    /// only looked at stays as it is. (Of several windows FileMaker keeps
-    /// the one of the last change.) A file it can't be written into opens as
-    /// it did before.
+    /// records found, their order and the current one, for the next opening.
+    /// Only once something else of it was written, as in FileMaker: a file
+    /// that was only looked at stays as it is. (Of several windows FileMaker
+    /// keeps the one of the last change.) A file it can't be written into
+    /// opens as it did before.
     pub(crate) fn keep_place(&mut self) {
         let place = std::mem::take(&mut self.wrote).then(|| self.with_place());
         #[cfg(not(target_arch = "wasm32"))]
@@ -1237,7 +1242,7 @@ impl App {
             let some = found.len() < t.records.len();
             let ids = found.iter().filter(|_| some).filter_map(id).collect();
             let at = self.current.get(o).copied().unwrap_or(0);
-            let last = self.kept_sorts.get(o).cloned().unwrap_or_default();
+            let last = self.last_order(*o);
             let list = fmp12::graph::RecordList {
                 table: t.id,
                 found: fmstore::postings::grid_set(&ids),
@@ -1247,7 +1252,11 @@ impl App {
                 blank_last: last.blank_last,
                 ..Default::default()
             };
-            fmp12::graph::write_record_list(&mut bytes, o.0, &list).ok()?;
+            // ("Semi-sorted" records are kept as unsorted ones.)
+            let sorted = !self.sort_of(*o).is_empty() && !self.stale_sorts.contains(o);
+            let order = sorted.then(|| engine::stored_order(&d.db, o.0, found, &list));
+            let order = order.flatten().unwrap_or_default();
+            fmp12::graph::write_record_list(&mut bytes, o.0, &list, &order).ok()?;
         }
         let path = d.path.clone()?;
         Some((path, d.file.to_disk(bytes).ok()?, d.file.is_encrypted()))

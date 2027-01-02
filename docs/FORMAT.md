@@ -262,7 +262,7 @@ Every catalog follows the same pattern:
 | `[T].[8]` | values of the table's global fields, keyed like a record's (§13) | ✅ |
 | `[T].[5].[R].[F]` | long value of field F: key 0 = sizes, keys 1…n = chunks (§13) | ✅ |
 | `[T].[13]` | set of record ids (§13) | ✅ |
-| `[TO].[7]` | per-table-occurrence record list (`D0 hi lo` element): the records last found, their sort order, the current one (§13) | ✅ (written unsorted) |
+| `[TO].[7]` | per-table-occurrence record list (`D0 hi lo` element): the records last found, their sort order, the current one (§13) | ✅ |
 | `[node].[16]` | long name split over keys 1…n when it does not fit inline | ✅ |
 
 ## 5. Field definitions ✅
@@ -2208,7 +2208,7 @@ nothing in the file tells the formats of those values: it is read as en-US.
     byte holds the dialog's check boxes: `01` "Keep records in sorted order"
     off, `02` "sort blank records last" on;
   * key 240 = `00 00 00 00` in every list with a key 10 🔍;
-  * `.[8]` = the order of the sorted records 🔍. In a list with key 2 = 1
+  * `.[8]` = the order of sorted records, below. In a list with key 2 = 1
     and no `.[8]`, FileMaker finds no record at all;
   * key 255, empty, when every record showed; no id and no key 255: none did;
   * `.[254]` key T (u32) = the table's change counter (key 251 above) when
@@ -2217,6 +2217,34 @@ nothing in the file tells the formats of those values: it is read as en-US.
     one of FileMaker Pro 17 the list's is one ahead.
 
   `.[2]` (key 3 `01 00`) looks like the same for Find mode's requests 🔍.
+
+  **The order of sorted records**, `.[8]`, is a tree with a level of nodes for
+  each field of the sort. Key 0 = the number of records (u64). Node
+  `.[8].[1]` is the first field's. In a sort by one field, `.[8].[1].[K]`
+  holds the ids of the records whose sort key is K, as an **id-set**. With
+  more fields, key K of node 1 is the number of a node of the next field,
+  written as in `[T]` key 0 (`01 02`), and the last field's nodes hold the
+  ids. In key 255 a node names the key that leads to it: the number of its
+  node, the length of K (one byte) and K (`01 01 03 80 02 21`: 10 in node 1).
+
+  The sort keys, by what FileMaker Pro 26.0.1 stored of 13 000 values (a
+  repeating field's is that of repetition 1):
+  * a number's is that of the index (REC-04 §2.2), a timestamp's too; a date
+    is a timestamp at 0:00:00 (its date part and `80 00`), a time one with the
+    date part `80 00 00`; `01` for an empty value, `FE FF` for an invalid one;
+  * a text's starts at its first word: `01` and the weights of the sort
+    (REC-03c §2.7), a double letter as one (`ch` in Czech `12 D4`, one more
+    than `h`), a line break as `02 05`; then `00 00` and, unless there is none,
+    the accents of *Par défaut* in every language, in *French* from the last
+    letter to the first. A letter of the language's own alphabet has no
+    accent, except next to one of the same weight (`ä` is `æ` with `03` in
+    Danish). The key is cut at 201 bytes, at 200 among French accents;
+  * in descending order, a text's bytes are turned round (`FF` − b), as are
+    those of the two keys without a value, and `FF FF` follows; a number's key
+    is that of its opposite; of a date or a time the date part is turned round
+    and the seconds are negative;
+  * with "sort blank records last" the two keys without a value are
+    `FE FF FF` and `FE FF` in either order.
 
   Seen in FileMaker Pro 26.0.1 on a Mac: it opens a file on this list, an old
   one too (a record another program added since is hidden until Show All
@@ -2236,9 +2264,13 @@ nothing in the file tells the formats of those values: it is read as en-US.
   either way.
 
   It writes the lists when FileMaker does (`fmp12::graph::write_record_list`),
-  for the front window, as those of unsorted records: without key 2 and
-  `.[8]`, key 10 kept; with key 255 also when no record was found. An
-  occurrence given another table loses its list.
+  for the front window, key 10 kept; with key 255 also when no record was
+  found. Sorted records are written with their order where BaseCraft knows
+  their keys (`fmstore::index::sorted_key`), and else as unsorted ones,
+  without key 2 and `.[8]`: "Semi-sorted" records, those sorted by a related
+  field, by a value list or by a summary field, and those sorted by a text in
+  Croatian, Greek (mixed), Hungarian, Japanese, Korean, Persian, Thai or
+  Vietnamese. An occurrence given another table loses its list.
 
 **Id sets** (REC-01 v1.2 §2.3, REC-03a §2.2; also the postings of an
 index): any number of entries, in key order, never overlapping. Each is
