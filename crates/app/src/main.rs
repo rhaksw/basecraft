@@ -7358,15 +7358,17 @@ fn draw_field(
                                     events.push((o.id, event::OBJECT_MODIFY));
                                 }
                                 // LAY-08 §2.3: the lines of an edit box stay
-                                // where they are drawn while it is edited.
+                                // where they are drawn while it is edited, and
+                                // what follows a tab stays at its stop.
                                 let (line, breaks) = display::edit_place(o, lk, r, s);
                                 let one_line =
                                     concealed || c.cell || o.display > 1 || c.mode != Mode::Browse;
                                 let several = !one_line
-                                    && match styled.as_ref().and_then(|st| st.fit(s)) {
-                                        Some(st) => lines::several(ui.ctx(), lk, r, &st),
-                                        None => breaks,
-                                    };
+                                    && (s.contains('\t')
+                                        || match styled.as_ref().and_then(|st| st.fit(s)) {
+                                            Some(st) => lines::several(ui.ctx(), lk, r, &st),
+                                            None => breaks,
+                                        });
                                 let at = if several {
                                     lines::room(ui, (o, lk, r))
                                 } else {
