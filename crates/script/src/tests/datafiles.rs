@@ -476,6 +476,13 @@ fn data_files_as_filemaker() {
         0
     );
     assert_eq!(g(&e, "$$id"), "3");
+    // SCR-17 v1.3 §2.4.1: Create on an open file is refused, its content kept.
+    let size =
+        |h: &FileHost| std::fs::read(h.disk.folder.as_ref().unwrap().join("b3.txt")).unwrap();
+    std::fs::write(h.disk.folder.as_ref().unwrap().join("b3.txt"), "kept").unwrap();
+    let again = st(CREATE_DATA_FILE, 0, 0, Some("file:b3.txt"), None, &[]);
+    assert_eq!(run(&mut e, &mut h, again), 300);
+    assert_eq!(size(&h), b"kept");
     // A step that finds no file system: 3.
     let mut plain = TestHost::new(PEOPLE);
     let s = st(GET_FILE_EXISTS, 0, 0, Some(f), Some("$$x"), &[]);

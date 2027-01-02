@@ -139,6 +139,8 @@ All notable changes to BaseCraft are listed here. The format follows
 - A stored calculation that uses Self, such as `Total + Self`, reads its own last result. Before, it gave `?`.
 - Changing a field's type evaluates at once the stored calculations that read it.
 - After a custom function is deleted, only the part of a formula that calls it gives `?`; the rest still counts.
+- Create Data File on a file that is open gives error 300. Before, it emptied the file.
+- Execute FileMaker Data API: creating a record with `portalData` also creates its related records. Before, they were left out without a word.
 - Transactions: a Commit Transaction step in a sub-script no longer commits the transaction of the script that called it. Leaving a loop from inside a transaction reverts it at once. When the record being edited can't be committed, Open Transaction skips its whole block. Commit Transaction checks and commits the record still open in the window where the transaction began, even when another window is in front.
 - Checking a box of a checkbox set adds its value after the others, and unchecking it removes one line. The other lines of the field keep their order, duplicates included.
 - Relookup Field Contents leaves the records that are open in another window, and says so. A record committed in another window during a transaction stays when the transaction is reverted.

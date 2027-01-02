@@ -186,6 +186,10 @@ impl Engine {
             }
             CREATE_DATA_FILE => {
                 let path = self.paths(frame, s).into_iter().next().unwrap_or_default();
+                // SCR-17 v1.3 §2.4.1: an open one keeps what it holds.
+                if self.more.files.values().any(|f| f.path == path) {
+                    return Err(err::IN_USE);
+                }
                 let r = host.file_write(&path, &[], o & CREATE_FOLDERS != 0);
                 write_result(r, &path)
             }

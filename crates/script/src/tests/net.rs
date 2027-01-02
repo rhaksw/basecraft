@@ -1242,6 +1242,35 @@ fn data_api_scr25_vectors() {
     );
 }
 
+/// SCR-25 v1.2 (D05, D06): `portalData` of a `create` makes the related
+/// records, linked to the new one; refused, nothing is made.
+#[test]
+fn a_create_makes_its_portal_rows() {
+    let mut h = data_host("portalrows");
+    let mut e = Engine::new(vec![]);
+    h.h.db.relationships[0].raw = vec![fmp12::graph::RIGHT_CREATE];
+    let pets = |h: &FileHost| {
+        let rows = &h.h.db.tables[1].records;
+        let of = |r: &engine::Record| (r.values[&1].clone(), r.values[&2].clone());
+        rows.iter().skip(3).map(of).collect::<Vec<_>>()
+    };
+    let n = h.h.db.tables[0].records.len();
+    for (rows, code) in [
+        (r#"[{"Pets::Pet":"Owl"},{"Pets::Owner":"x"}]"#, 102),
+        (r#"[{"Pets::Pet":"Owl"},{"Pets::Pet":null}]"#, 1708),
+    ] {
+        let req = format!(
+            r#"{{"layouts":"People","action":"create","fieldData":{{"Name":"Zoe"}},"portalData":{{"Pets":{rows}}}}}"#
+        );
+        assert_eq!(api(&mut e, &mut h, &req).0, code);
+        assert_eq!((h.h.db.tables[0].records.len(), pets(&h).len()), (n, 0));
+    }
+    let req = r#"{"layouts":"People","action":"create","fieldData":{"Name":"Zoe"},"portalData":{"Pets":[{"Pets::Pet":"Owl"},{"Pets::Pet":"Bee"}]}}"#;
+    assert_eq!(api(&mut e, &mut h, req).0, 0);
+    let want = [("Zoe", "Owl"), ("Zoe", "Bee")].map(|(a, b)| (a.to_string(), b.to_string()));
+    assert_eq!(pets(&h), want);
+}
+
 /// URL-D1 R11: a container variable is sent as its file, one stored by
 /// reference too; when that file is not there nothing is sent (a closed
 /// port would give 1631).

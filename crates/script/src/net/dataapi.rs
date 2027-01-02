@@ -13,8 +13,10 @@
 //! JSON numbers. FileMaker's own error messages are in the interface's
 //! language, the Data API's in English.
 //!
-//! Not done (🔸): `portalData` written to a portal of the layout (only a
-//! key naming no portal is checked: 102), repetitions, `deleteRelated`.
+//! `portalData` of a `create` makes the related records (v1.2, D05).
+//!
+//! Not done (🔸): `portalData` of an `update` (only a key naming no portal is
+//! checked: 102), repetitions, `deleteRelated`.
 
 use serde_json::{Map, Value as Json};
 
@@ -606,6 +608,15 @@ fn run(
             let db = host.db();
             if created {
                 db.assign_serials(table, r, engine::When::Commit);
+                let (mut rows, strict) = (Vec::new(), !option("entrymode"));
+                if let Err(code) = portal_rows(db, &req, l, (home, r), dates, strict, &mut rows) {
+                    // Nothing is made, the last row first.
+                    for &(t, row) in rows.iter().rev() {
+                        db.drop_new(t, row);
+                    }
+                    engine.remove_records(host, table, &[r], false);
+                    return Err(code.into());
+                }
                 return Ok(obj([
                     ("recordId", q(&record_id(db, table, r))),
                     ("modId", q("0")),
@@ -631,6 +642,69 @@ fn run(
             Ok("{}".into())
         }
     }
+}
+
+/// The related records a `create` gives in `portalData` (v1.2, D05, D06),
+/// each linked to the new record `r` of `home` and added to `made`. A field
+/// that is not in the portal is 102.
+fn portal_rows(
+    db: &mut Database,
+    req: &Json,
+    l: &fmp12::layouts::Layout,
+    (home, r): (u32, usize),
+    dates: Dates,
+    strict: bool,
+    made: &mut Vec<(u32, usize)>,
+) -> Result<(), u32> {
+    let Some(Json::Object(pd)) = req.get("portalData") else {
+        return Ok(());
+    };
+    let sh = shape(db, l);
+    for (name, rows) in pd {
+        let portal = sh.portals.iter().find(|p| p.0 == *name);
+        let (_, to, fields, _) = portal.ok_or(error::FIELD_MISSING)?;
+        let table = db.table_of(*to).ok_or(error::FIELD_MISSING)?.id;
+        for row in rows.as_array().ok_or(BAD_VALUE)? {
+            let mut values = Vec::new();
+            for (k, v) in row.as_object().ok_or(BAD_VALUE)? {
+                if !v.is_string() && !v.is_number() {
+                    return Err(BAD_VALUE);
+                }
+                let of = fields.iter().find(|f| f.0 == *k && f.1 == *to);
+                let id = of.ok_or(error::FIELD_MISSING)?.2;
+                let field = db.table(table).and_then(|t| t.field(id));
+                let field = field.ok_or(error::FIELD_MISSING)?;
+                if field.kind != fmp12::schema::FieldKind::Normal
+                    || db.entry_prohibited(table, id)
+                    || db.field_access(table, id) != fmp12::security::MODIFIABLE
+                {
+                    return Err(engine::FIELD_DENIED);
+                }
+                let text = field_text(db, *to, field, v, dates)?;
+                values.push((engine::rep_key(id, 1), text));
+            }
+            if !db.can(engine::Action::Create, table, None) {
+                return Err(engine::RECORD_DENIED);
+            }
+            // ponytail: not into another file's table, whose write is its own.
+            if db.foreign(table).is_some() {
+                return Err(error::RECORD_MISSING);
+            }
+            let new = db.new_related_record(home, r, *to, true);
+            let new = new.ok_or(error::RECORD_MISSING)?;
+            made.push((table, new));
+            db.set_values(table, new, &values);
+            if let Some(code) = db.last_denied() {
+                return Err(code);
+            }
+            let bad = db.validate_commit(table, new, true, true);
+            if let Some(b) = bad.first().filter(|_| strict) {
+                return Err(b.rule.code());
+            }
+            db.assign_serials(table, new, engine::When::Commit);
+        }
+    }
+    Ok(())
 }
 
 /// `metaData` (§2.1): one entry per field object of the layout, a field
