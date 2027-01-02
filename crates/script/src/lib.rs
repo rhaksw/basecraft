@@ -83,7 +83,9 @@ pub mod error {
     pub const RECORD_MISSING: u32 = 101;
     pub const FIELD_MISSING: u32 = 102;
     pub const SCRIPT_MISSING: u32 = 104;
+    pub const RELATION_MISSING: u32 = 103;
     pub const LAYOUT_MISSING: u32 = 105;
+    pub const TABLE_MISSING: u32 = 106;
     /// The field has no such repetition (SCR-D2 R15).
     pub const REPETITION_MISSING: u32 = 111;
     /// Go to Object, Set Web Viewer: no object of that name (FileMaker 26).
@@ -394,11 +396,15 @@ impl Window {
     /// table `table` has `n` records. SCR-11 §2.1: the found set left is
     /// kept, the one of the layout entered comes back; an occurrence not
     /// shown yet shows every record, unsorted (FileMaker 26).
-    fn change_occurrence(&mut self, old: Option<(u32, u32)>, (to, table, n): (u32, u32, usize)) {
+    fn change_occurrence(&mut self, old: Option<(u32, u32)>, new: Option<(u32, u32, usize)>) {
         if let Some((from, t)) = old {
             let set = Arc::new(self.found_state(t));
             self.saved.insert(from, set);
         }
+        // The layout's occurrence was deleted: nothing is found.
+        let Some((to, table, n)) = new else {
+            return self.show_found(FoundState::default());
+        };
         let saved = self.saved.remove(&to).filter(|s| s.table == table);
         self.show_found(saved.map_or_else(
             || FoundState {
@@ -1853,6 +1859,20 @@ pub(crate) fn layout_table(db: &Database, layout: u32) -> Option<(u32, &engine::
     Some((to, db.table_of(to)?))
 }
 
+/// The occurrence and table of a layout that can be entered: `Some(None)`
+/// for one whose occurrence was deleted, which shows nothing (SCH-04 v1.10
+/// §2.11); `None` when there is no such layout, or its table's file is not
+/// open.
+pub(crate) fn enterable(db: &Database, layout: u32) -> Option<Option<(u32, &engine::Table)>> {
+    let l = db
+        .layouts
+        .iter()
+        .find(|l| l.id == layout && l.is_layout())?;
+    let to = (l.table_occurrence & 0xFFF) as u32;
+    let shown = layout_table(db, layout);
+    (shown.is_some() || !db.occurrences.iter().any(|o| o.id == to)).then_some(shown)
+}
+
 /// Layout `id` with what it holds; `None` where the account has no access
 /// to it: Go to Layout enters it all the same (FileMaker 26), but nothing
 /// of it is seen.
@@ -2466,6 +2486,11 @@ impl Engine {
                 continue;
             }
             run.seen = Some(self.watch(host));
+            // REC-07 v1.7 §2.14, X80: a sub-script works in its caller's
+            // block and does not commit it.
+            let here = (run.id, run.stack.depth());
+            let mut block = self.transaction.iter();
+            let callers = block.any(|t| (t.run, t.level) != here);
             let Some(top) = run.stack.top_mut() else {
                 continue;
             };
@@ -2478,7 +2503,19 @@ impl Engine {
             }
             let (mode, window) = (host.window().mode, host.window().id);
             let edited = self.in_edited_field(host);
-            let r = self.exec(host, &code, pc, top);
+            let r = match code.steps[pc].id {
+                steps::sid::COMMIT_TRANSACTION if callers => Err(error::UNAVAILABLE),
+                // X83: the open record cannot be committed: the block is
+                // skipped, and the record stays open.
+                steps::sid::OPEN_TRANSACTION => match self.exec(host, &code, pc, top) {
+                    Err(e) => {
+                        self.error_detail = location(top, &code.steps[pc]);
+                        Ok(Flow::Reverted(here, e))
+                    }
+                    r => r,
+                },
+                _ => self.exec(host, &code, pc, top),
+            };
             // CAL-34 §2.1 « back to Browse »: no field is active.
             let w = host.window();
             if mode != Mode::Browse && w.mode == Mode::Browse && w.id == window {
@@ -2579,7 +2616,23 @@ impl Engine {
         match flow {
             Flow::Reverted(opener, _) => self.after_revert(run, opener),
             Flow::Next => top.pc += 1,
-            Flow::Jump(j) => top.pc = j,
+            Flow::Jump(j) => {
+                let from = std::mem::replace(&mut top.pc, j);
+                // REC-07 v1.7 §2.14, X82: a loop left from inside a block
+                // opened in it: the block is reverted at once.
+                let passed = code.steps.get(from..j.min(code.steps.len()));
+                let mut depth = 0;
+                let out = passed.into_iter().flatten().any(|s| {
+                    depth += i32::from(s.id == steps::sid::OPEN_TRANSACTION);
+                    depth -= i32::from(s.id == steps::sid::COMMIT_TRANSACTION);
+                    depth < 0
+                });
+                let here = (run.id, run.stack.depth());
+                let mut block = self.transaction.iter();
+                if out && block.any(|t| (t.run, t.level) == here) {
+                    self.revert_transaction(host);
+                }
+            }
             Flow::Exit(v) => self.ret(run, host, Some(v), false),
             Flow::Halt => Self::halt(run),
             // The caller goes on after the Perform Script step when the
@@ -2597,9 +2650,10 @@ impl Engine {
     /// when it was a new record.
     fn revert_transaction(&mut self, host: &mut dyn Host) -> Option<(u32, usize)> {
         let t = self.transaction.take()?;
-        // The front window's open records go; another window's stay open
-        // there (X16).
+        // The open records of the front window and of the block's go;
+        // another window's stay open there (X16).
         self.close_open(host.window().id);
+        self.close_open(t.window);
         let foreign = foreign_ids(host.db());
         host.db().revert_foreign();
         self.moved_foreign(host, &foreign);
@@ -3818,6 +3872,22 @@ impl Engine {
         Ok(())
     }
 
+    /// Commit Transaction from another window: what is open in the window
+    /// the block was opened in belongs to it (REC-07 v1.7 §2.14, X85).
+    fn commit_opener(&mut self, host: &mut dyn Host) -> Result<(), u32> {
+        let front = host.window().id;
+        let opener = self.transaction_window().filter(|w| *w != front);
+        let Some(opener) = opener else { return Ok(()) };
+        let open = self.opened(opener);
+        self.check_commit(host, &open, false)?;
+        for o in &open {
+            self.settle(host.db(), opener, o);
+        }
+        self.settle_removed(opener);
+        self.close_open(opener);
+        Ok(())
+    }
+
     /// The commit of an edit of window `me` that deleted portal rows.
     fn settle_removed(&mut self, me: u32) {
         let mine = self.removed.iter().filter(|x| x.0 == me);
@@ -4594,6 +4664,9 @@ impl Engine {
                     if !layout_seen(host.db(), layout) {
                         return Err(engine::RECORD_DENIED);
                     }
+                    if matches!(enterable(host.db(), layout), Some(None)) {
+                        return Err(error::TABLE_MISSING);
+                    }
                     recordsteps::code(rs::new_record(&mut Recs::new(self, host)))?;
                 }
             }
@@ -4980,8 +5053,8 @@ impl Engine {
         self.commit(host)?;
         let current = host.window().layout;
         let db = host.db();
-        let (to, new) = layout_table(db, layout).ok_or(error::LAYOUT_MISSING)?;
-        let new = (to, new.id, new.records.len());
+        let new = enterable(db, layout).ok_or(error::LAYOUT_MISSING)?;
+        let new = new.map(|(to, t)| (to, t.id, t.records.len()));
         let old = layout_table(db, current).map(|(to, t)| (to, t.id));
         if layout == current {
             return Ok(());
@@ -4993,10 +5066,11 @@ impl Engine {
         // Its pages are counted when asked for (0); the first one shows.
         (w.page, w.pages) = (0, 0);
         w.leave_field();
-        if old.map(|o| o.0) == Some(to) {
+        if new.is_some() && old.map(|o| o.0) == new.map(|n| n.0) {
             return Ok(());
         }
-        if let Some(l) = w.take_left(to)
+        if let Some((to, ..)) = new
+            && let Some(l) = w.take_left(to)
             && !w.saved.contains_key(&to)
             && let Some(s) = FoundState::left(host.db(), to, &l)
         {
@@ -5232,16 +5306,11 @@ impl Engine {
     fn out_of_range(host: &mut dyn Host, f: FieldRef, v: &Value) -> bool {
         let db = host.db();
         let t = db.table_of(f.to);
-        let Some((t, fd)) = t.and_then(|t| Some((t.id, t.field(f.field)?.clone()))) else {
+        let Some(t) = t.map(|t| t.id) else {
             return false;
         };
-        let o = fd.def.store_options();
-        if !(o.in_range() && o.validate_always() && o.no_override()) {
-            return false;
-        }
         let text = db.store_value(t, f.field, v);
-        !text.trim().is_empty()
-            && !db.in_range(&fd, &engine::typed_in(&text, fd.data_type, &db.locale))
+        db.out_of_range(t, f.field, &text)
     }
 
     /// Set Field: the value as a whole, so its formats are the result's and
@@ -5303,6 +5372,10 @@ impl Engine {
             return Ok(None);
         }
         let key = engine::rep_key(f.field, f.repetition.max(1) as u32);
+        // SCH-04 v1.10 §2.11: the layout's occurrence was deleted.
+        if to == 0 && !t.is_global(key) {
+            return Err(error::RELATION_MISSING);
+        }
         let r = match Self::field_record(host, f) {
             Err(error::RECORD_MISSING) => {
                 let r = self.create_related(host, f, key)?;

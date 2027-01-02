@@ -415,6 +415,9 @@ fn restyle(
     t.set_styled(record, key, Some(s));
 }
 
+/// Error of a Replace All that its field's range stops (FileMaker 26).
+pub const REFUSED: u32 = 1;
+
 /// Replace All over `records`, those of [`Reach::records`] of the records
 /// `all` that can be changed: returns the number of replacements. The fields set to prohibit their modification are left
 /// alone ([`prohibited_hits`]).
@@ -434,6 +437,7 @@ pub fn replace_all(
     fields.retain(|f| !db.entry_prohibited(table, *f));
     let mut n = 0;
     for &r in records {
+        let before = n;
         let mut changes: Vec<(u32, String)> = Vec::new();
         let mut styled = Vec::new();
         for &f in &fields {
@@ -460,6 +464,13 @@ pub fn replace_all(
                     styled.push((f, hits));
                 }
             }
+        }
+        // X78: it stops there, with error 1. 🔸 FileMaker leaves the record
+        // open with the value, which its commit then refuses (503); here it
+        // is not put in.
+        if (changes.iter()).any(|(f, new)| db.out_of_range(table, *f, new)) {
+            db.access.denied = Some(REFUSED);
+            return before;
         }
         for (f, hits) in styled {
             restyle(db, table, r, f, &hits, &fr.replace);
@@ -650,6 +661,12 @@ fn replace_seen(
             Some(v) => db.store_value(table, crate::split_rep_key(field).0, v),
             None => v,
         };
+        // REC-07 v1.7 §2.14, X77: 201, the record stays as it was.
+        if db.out_of_range(table, crate::split_rep_key(field).0, &v) {
+            db.access.denied = Some(crate::FIELD_DENIED);
+            n -= 1;
+            continue;
+        }
         db.set_values_with(table, r, &[(field, v)], auto_enter);
         if let Some(v) = &result {
             db.store_styles(table, r, field, v);

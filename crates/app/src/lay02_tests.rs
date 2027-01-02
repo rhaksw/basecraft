@@ -471,9 +471,9 @@ fn control_at(display: u64) -> egui::Pos2 {
 fn value_sets_change_only_when_editable() {
     for display in [3, 4] {
         let at = control_at(display);
-        // A checkbox adds S to the M already checked; a radio button
+        // A checkbox adds S after the M already checked; a radio button
         // replaces it.
-        let checked = if display == 3 { "S\rM" } else { "S" };
+        let checked = if display == 3 { "M\rS" } else { "S" };
         for (entry, want) in [
             (FieldEntry::Editable, checked),
             (FieldEntry::Selectable, "M"),

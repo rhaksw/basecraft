@@ -1189,7 +1189,8 @@ impl Engine {
                 // Other files are written now, then this one if the block
                 // changed it: the block is reverted when one cannot be. 🔸 The
                 // detail then says why too: a file that could not be put back.
-                let r = self.commit(host).map_err(|c| (c, String::new()));
+                let r = self.commit_opener(host).and_then(|()| self.commit(host));
+                let r = r.map_err(|c| (c, String::new()));
                 let was = self.transaction.as_ref().map(|t| &t.records);
                 let own = was.into_iter().flatten().any(|(id, was)| {
                     let now = host.db().table(*id);

@@ -3998,7 +3998,7 @@ fn control_styles_in_browse_and_find() {
     assert!(h.query_by_label("hunter2").is_none());
     h.get_by_label("Red").click();
     h.run_steps(2);
-    assert_eq!(thing(&h, "Colors"), "Red\rBlue");
+    assert_eq!(thing(&h, "Colors"), "Blue\rRed");
     h.get_by_label("Blue").click();
     h.run_steps(2);
     assert_eq!(thing(&h, "Colors"), "Red");

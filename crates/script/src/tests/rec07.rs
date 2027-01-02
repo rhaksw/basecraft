@@ -409,6 +409,125 @@ fn a_record_committed_in_another_window_stays() {
     assert_eq!(t.records[was].values[&NAME], "w2");
 }
 
+/// v1.7 §2.14, X77 to X79: steps that would put a value outside a range
+/// that is always checked change nothing.
+#[test]
+fn a_refused_value_is_not_replaced() {
+    let mut h = host();
+    let values = |h: &TestHost| -> Vec<String> {
+        let t = &h.db.tables[0].records;
+        t.iter()
+            .map(|r| r.values.get(&VR).map_or(String::new(), |v| v.to_string()))
+            .collect()
+    };
+    let all: Vec<usize> = (0..h.db.tables[0].records.len()).collect();
+    for &r in &all {
+        h.db.set_values(T, r, &[(VR, "5".into())]);
+    }
+    let was = values(&h);
+    let with = |h: &TestHost, n: &str| {
+        let mut s = raw_step(
+            id::REPLACE_FIELD_CONTENTS,
+            T,
+            VR,
+            &[calc(h, n)],
+            io::NO_DIALOG,
+        );
+        set_byte(&mut s, 1, 3);
+        s
+    };
+    let mut e = Engine::new(Vec::new());
+    let s = with(&h, "50");
+    assert_eq!(e.run_step(&mut h, &s).last_error, 201);
+    assert_eq!(values(&h), was);
+    let q = engine::replace::FindReplace {
+        find: "5".into(),
+        replace: "50".into(),
+        ..Default::default()
+    };
+    let reach = engine::replace::Reach::default();
+    let n = engine::replace::replace_all(&mut h.db, T, &all, &[VR], &q, (&reach, &all));
+    assert_eq!((n, h.db.last_denied()), (0, Some(1)));
+    assert_eq!(values(&h), was);
+    let s = with(&h, "7");
+    assert_eq!(e.run_step(&mut h, &s).last_error, 0);
+    assert_eq!(values(&h), vec!["7"; was.len()]);
+}
+
+/// v1.7 §2.14, X80 to X86: transactions that end early.
+#[test]
+fn blocks_that_end_early() {
+    // A sub-script's own block is its caller's: Commit gives 3.
+    let mut h = host();
+    let was = h.db.tables[0].records[0].values[&NAME].clone();
+    let main = vec![
+        step(id::SET_ERROR_CAPTURE, StepParams::Switch(true)),
+        var_c(&h, "$$L", "\"\""),
+        open(),
+        set_field(NAME, "\"A\""),
+        perform(2, None),
+        log(&h, "back"),
+        revert(),
+        commit(),
+        log(&h, "end"),
+    ];
+    let sub = vec![
+        open(),
+        set_field(NAME, "\"B\""),
+        log(&h, "set"),
+        commit(),
+        log(&h, "commit"),
+    ];
+    let mut e = Engine::new(vec![script(1, main), script(2, sub)]);
+    e.perform(&mut h, 1, None);
+    let l = e.session.globals[&("$$l".to_string(), 1)].to_text();
+    assert_eq!(l, "set=0/1;commit=3/1;back=0/1;end=0/0;", "X80, X81");
+    assert_eq!(h.db.tables[0].records[0].values[&NAME], was);
+    // X82: the loop is left inside the block.
+    let s = vec![
+        plain(id::LOOP),
+        open(),
+        set_field(NAME, "\"loop\""),
+        step(id::EXIT_LOOP_IF, StepParams::Condition(Some(calc(&h, "1")))),
+        commit(),
+        plain(id::END_LOOP),
+        log(&h, "after"),
+    ];
+    assert_eq!(x(&mut h, s).0, "after=0/0;", "X82");
+    assert_eq!(h.db.tables[0].records[0].values[&NAME], was);
+    // X83, X84: the open record fails its validation.
+    let o = Options::PLAIN;
+    let nn = field_def(
+        15,
+        "nn",
+        1,
+        1,
+        o.with_not_empty(true).with_validate_always(true),
+    );
+    h.db.tables[0].fields.push(nn);
+    let s = vec![
+        set_field(NAME, "\"pre\""),
+        open(),
+        set_field(NAME, "\"in\""),
+        commit(),
+        log(&h, "after"),
+        var_c(&h, "$$L", "$$L & Get ( RecordOpenState ) & People::Name"),
+        rawp(id::REVERT_RECORD, &[], io::NO_DIALOG, 0),
+    ];
+    assert_eq!(x(&mut h, s).0, "after=509/0;2pre", "X83, X84");
+    // X85, X86.
+    let n = h.db.tables[0].records.len();
+    let s = vec![
+        open(),
+        plain(id::NEW_RECORD),
+        rawp(sid::NEW_WINDOW, &[calc(&h, "\"W2\"")], 0x4002, 1),
+        commit(),
+        log(&h, "after"),
+    ];
+    assert_eq!(x(&mut h, s).0, "after=509/0;", "X85");
+    assert_eq!(h.db.tables[0].records.len(), n, "X86");
+}
+
 /// v1.2 §2.7: sub-scripts see the block and their error reverts it; a
 /// block left open by Exit Script or Halt Script is reverted; revert on
 /// error is on again in every script (X12).

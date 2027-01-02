@@ -1035,3 +1035,41 @@ fn a_cascade_follows_the_committed_key() {
         assert_eq!((o.last_error, count(&h, t), count(&h, inv)), want);
     }
 }
+
+/// SCH-04 v1.10 §2.11 (V49 to V53): a layout whose occurrence was deleted is
+/// entered and shows nothing, so the steps after it change no other table.
+#[test]
+fn a_layout_without_its_occurrence_shows_nothing() {
+    let mut h = TestHost::new(PEOPLE);
+    let other =
+        h.db.layouts
+            .iter()
+            .position(|l| l.is_layout() && l.id != h.win.layout);
+    let other = other.unwrap();
+    h.db.layouts[other].table_occurrence = 0xFF0;
+    let dead = h.db.layouts[other].id;
+    let (from, before) = (h.win.layout, h.win.found.clone());
+    let count = |h: &TestHost| h.db.tables.iter().map(|t| t.records.len()).sum::<usize>();
+    let total = count(&h);
+    let mut e = Engine::new(Vec::new());
+    let delete = step(
+        id::DELETE_ALL_RECORDS,
+        StepParams::Records {
+            dialog: false,
+            count: None,
+        },
+    );
+    for (s, want) in [
+        (to_layout(dead), 0),
+        (plain(id::NEW_RECORD), 106),
+        (set_field(NAME, "\"x\""), 103),
+        (plain(id::SHOW_ALL), 0),
+        (delete, 3),
+    ] {
+        let code = e.run_step(&mut h, &s).last_error;
+        assert_eq!((code, h.win.layout, h.win.found.len()), (want, dead, 0));
+    }
+    assert_eq!(count(&h), total);
+    assert_eq!(e.run_step(&mut h, &to_layout(from)).last_error, 0);
+    assert_eq!(h.win.found, before);
+}

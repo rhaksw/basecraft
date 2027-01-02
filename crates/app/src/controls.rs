@@ -883,7 +883,7 @@ pub(crate) fn value_set(
         } else {
             let v = &values[i];
             picked = Some(if display == 3 {
-                toggle(current, values, v)
+                toggle(current, v)
             } else {
                 v.clone()
             });
@@ -948,23 +948,18 @@ pub(crate) fn shown<'a>(texts: &'a Texts, v: &'a str) -> &'a str {
     texts.get(v).map_or(v, String::as_str)
 }
 
-/// The checked values once `v` is toggled: value-list order first, then
-/// the values that are not in the list, as they were.
-pub(crate) fn toggle(current: &str, values: &[String], v: &str) -> String {
-    let mut cur: Vec<&str> = current.split('\r').filter(|x| !x.is_empty()).collect();
-    if cur.contains(&v) {
-        cur.retain(|x| *x != v);
-    } else {
-        cur.push(v);
-    }
-    let mut out: Vec<&str> = Vec::new();
-    for x in values.iter().map(String::as_str) {
-        if cur.contains(&x) && !out.contains(&x) {
-            out.push(x);
+/// The checked values once `v` is toggled (LAY-02 v1.29 §2.11.3): checked,
+/// it is added as the last line; unchecked, the first line holding it goes.
+/// The other lines stay as they are, those of no box and duplicates too.
+pub(crate) fn toggle(current: &str, v: &str) -> String {
+    let mut lines: Vec<&str> = current.split('\r').filter(|x| !x.is_empty()).collect();
+    match lines.iter().position(|x| *x == v) {
+        Some(i) => {
+            lines.remove(i);
         }
+        None => lines.push(v),
     }
-    out.extend(cur.iter().filter(|x| !values.iter().any(|v| v == *x)));
-    out.join("\r")
+    lines.join("\r")
 }
 
 /// The month grid of a drop-down calendar below `field`, on the month of
@@ -1088,12 +1083,13 @@ pub(crate) fn calendar_icon(painter: &egui::Painter, r: Rect, color: egui::Color
 #[cfg(test)]
 mod tests {
     #[test]
-    fn toggle_keeps_value_list_order() {
-        let vl: Vec<String> = ["Red", "Green", "Blue"].map(String::from).to_vec();
-        assert_eq!(super::toggle("", &vl, "Blue"), "Blue");
-        assert_eq!(super::toggle("Blue", &vl, "Red"), "Red\rBlue");
-        assert_eq!(super::toggle("Red\rBlue", &vl, "Red"), "Blue");
-        assert_eq!(super::toggle("x\rBlue", &vl, "Green"), "Green\rBlue\rx");
+    fn toggle_leaves_the_other_lines() {
+        // CK02 to CK05.
+        assert_eq!(super::toggle("", "b"), "b");
+        assert_eq!(super::toggle("c\ra", "b"), "c\ra\rb");
+        assert_eq!(super::toggle("x\ra", "b"), "x\ra\rb");
+        assert_eq!(super::toggle("a\ra\rx", "b"), "a\ra\rx\rb");
+        assert_eq!(super::toggle("a\ra\rx\rb", "a"), "a\rx\rb");
     }
 
     /// "Other…": the values outside the list are what the dialog edits.

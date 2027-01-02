@@ -3079,6 +3079,20 @@ impl Database {
         })
     }
 
+    /// Whether the steps refuse `text` (as stored) in `field`: outside a
+    /// range checked « always », without override (REC-07 v1.7 §2.14).
+    pub fn out_of_range(&self, table: u32, field: u32, text: &str) -> bool {
+        let Some(f) = self.table(table).and_then(|t| t.field(field)) else {
+            return false;
+        };
+        let o = f.def.store_options();
+        o.in_range()
+            && o.validate_always()
+            && o.no_override()
+            && !text.trim().is_empty()
+            && !self.in_range(f, &typed_in(text, f.data_type, &self.locale))
+    }
+
     /// Insert Picture / Insert File: stores `data` named `name` in a
     /// container field's repetition.
     pub fn insert_file(

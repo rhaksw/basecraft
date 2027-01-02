@@ -194,7 +194,7 @@ pub(crate) fn reverted(host: &mut dyn Host) -> Vec<Ev> {
 
 /// Layout `to` exists and is not the one shown.
 fn other_layout(host: &mut dyn Host, to: u32) -> bool {
-    to != host.window().layout && crate::layout_table(host.db(), to).is_some()
+    to != host.window().layout && crate::enterable(host.db(), to).is_some()
 }
 
 fn seen(e: &Engine, host: &mut dyn Host) -> Seen {

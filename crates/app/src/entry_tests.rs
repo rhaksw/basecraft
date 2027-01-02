@@ -4531,7 +4531,7 @@ fn buttons(h: &Harness<'_, App>, role: Role, label: &str) -> Vec<(egui::Pos2, bo
 #[test]
 fn checkboxes_and_radio_buttons_in_table_view() {
     let both = [
-        (3, Role::CheckBox, ["Un\rDeux", "Un\rV1"]),
+        (3, Role::CheckBox, ["Deux\rUn", "V1\rUn"]),
         (4, Role::RadioButton, ["Un", "Un"]),
     ];
     for (display, role, want) in both {
