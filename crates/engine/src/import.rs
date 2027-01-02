@@ -417,6 +417,9 @@ pub struct RowError {
     pub rule: Rule,
     /// The record was not imported (the field validates "always").
     pub skipped: bool,
+    /// The record was, without this value: the field is empty, or keeps the
+    /// one it had (IO-01 v1.5 §2.7).
+    pub dropped: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -441,7 +444,7 @@ impl Report {
     /// `Get ( LastError )` after the import (ERR-D1 R24); `last`: what it
     /// was when the import began.
     pub fn code(&self, last: u32) -> u32 {
-        match self.errors.iter().any(|e| e.skipped) {
+        match self.errors.iter().any(|e| e.skipped || e.dropped) {
             _ if last == 0 && self.length != 0 => self.length,
             true => REFUSED,
             false => 0,
@@ -449,8 +452,8 @@ impl Report {
     }
 }
 
-/// `Get ( LastError )` after an import that refused records: they failed
-/// validation (SCH-03 v1.6.1 §2.10, O67).
+/// `Get ( LastError )` after an import that refused records or values: they
+/// failed validation (SCH-03 v1.6.1 §2.10, O67).
 pub const REFUSED: u32 = 729;
 /// Replace: the source has more records than the found set, and the rest is
 /// not added; it has fewer, by two or more (IOX-D1 R21).
@@ -745,8 +748,13 @@ fn import_rows(
         };
         let ids = match_ids.iter().zip(&same);
         let key: Vec<Vec<u8>> = ids.map(|(&f, same)| same.key(get(f))).collect();
-        // Blank as the field reads it: a space in a number field too.
-        let no_match = key.iter().zip(&same).all(|(k, same)| *k == same.key(""));
+        // Blank as the field reads it: a space in a number field too. Such a
+        // row goes to the records whose number field is empty (UM02, UM05),
+        // not to those of a text field (UM10; 🔸 the other types).
+        let blank = key.iter().zip(&same).all(|(k, same)| *k == same.key(""));
+        let number =
+            |f: &u32| (targets.iter().flatten()).any(|t| t.0 == *f && t.1 == DataType::Number);
+        let no_match = blank && !match_ids.iter().all(number);
         // Records this row goes to; None = add a new one.
         let dest: Vec<usize> = match &opts.mode {
             Mode::Add => Vec::new(),
@@ -771,7 +779,7 @@ fn import_rows(
             dest.into_iter().map(|r| (r, false)).collect()
         };
         let mut skipped_row = false;
-        for (r, new) in targets_now {
+        'records: for (r, new) in targets_now {
             if !new && !db.can(crate::Action::Edit, table, Some(r)) {
                 db.access.denied = Some(crate::RECORD_DENIED);
                 skipped_row = true;
@@ -779,99 +787,137 @@ fn import_rows(
             }
             let before = db.tables[ti].records[r].values.clone();
             values.retain(|v| !fixed.contains(&v.0));
-            for (f, reps, texts) in &values {
-                for n in 1..=*reps {
-                    let key = rep_key(*f, n);
-                    let vals = &mut db.tables[ti].records[r].values;
-                    match texts.get(n as usize - 1).filter(|s| !s.is_empty()) {
-                        Some(v) => vals.insert(key, v.clone()),
-                        None => vals.remove(&key),
-                    };
-                }
+            let mut values: Vec<_> = values.iter().collect();
+            // UM01, UM04: without « add remaining data », the match fields
+            // are not written.
+            if !new && !adds {
+                values.retain(|v| !match_ids.contains(&v.0));
             }
-            if opts.auto_enter {
-                // What reads the imported fields follows, as FileMaker does.
-                let changed: Vec<u32> = values.iter().map(|(f, _, _)| *f).collect();
-                let how = if new { Enter::Imported } else { Enter::Updated };
-                let empty = |v: Option<&String>| v.is_none_or(|v| v.is_empty());
-                let now = &db.tables[ti].records[r].values;
-                let emptied = |f: &&u32| !empty(before.get(f)) && empty(now.get(f));
-                let emptied: Vec<u32> = changed.iter().filter(emptied).copied().collect();
-                db.auto_enter(table, r, &changed, &emptied, how);
-                if !new {
-                    db.touch(table, r);
+            // Again without the values a validation « always » refuses.
+            loop {
+                for (f, reps, texts) in &values {
+                    // UM16: the repetitions the source does not give stay.
+                    for (n, v) in (1..=*reps).zip(texts) {
+                        let key = rep_key(*f, n);
+                        let vals = &mut db.tables[ti].records[r].values;
+                        match v.is_empty() {
+                            false => vals.insert(key, v.clone()),
+                            true => vals.remove(&key),
+                        };
+                    }
                 }
-            }
-            // The row's serials on commit, over the value imported and
-            // before validation (REC-06 v1.5 §2.1b). 🔸 A refused row gives
-            // them back, but for a number refused itself.
-            let next = (new && opts.auto_enter).then(|| {
-                let next = db.tables[ti].next_serials();
-                db.take_serials(table, r, crate::When::Commit);
-                next
-            });
-            // Stored calculations follow the values imported (CAL-03).
-            let keys = crate::stored::changed_keys(&before, &db.tables[ti].records[r].values);
-            db.recalc(table, r, &keys);
-            let old = (!new).then_some(&before);
-            known.moved(old, Some(&db.tables[ti].records[r].values));
-            db.release(table, r);
-            let (mut rejected, mut used) = (false, Vec::new());
-            for e in db.validate_known(table, r, &known) {
-                // §2.1b: a required serial field left empty, its auto-enter
-                // options off, does not refuse the row. 🔸 Not observed for
-                // other fields.
-                let serial = db.tables[ti].field(e.field);
-                let serial = serial.is_some_and(|f| f.def.auto_serial());
-                let off = !opts.auto_enter || opts.auto_off.contains(&e.field);
-                if new && off && serial && e.rule == Rule::NotEmpty {
-                    let id = db.tables[ti].records[r].id;
-                    report.unnumbered.push((id, e.field));
+                if opts.auto_enter {
+                    // What reads the imported fields follows, as FileMaker does.
+                    let changed: Vec<u32> = values.iter().map(|(f, _, _)| *f).collect();
+                    let how = if new { Enter::Imported } else { Enter::Updated };
+                    let empty = |v: Option<&String>| v.is_none_or(|v| v.is_empty());
+                    let now = &db.tables[ti].records[r].values;
+                    let emptied = |f: &&u32| !empty(before.get(f)) && empty(now.get(f));
+                    let emptied: Vec<u32> = changed.iter().filter(emptied).copied().collect();
+                    db.auto_enter(table, r, &changed, &emptied, how);
+                    if !new {
+                        db.touch(table, r);
+                    }
+                }
+                // The row's serials on commit, over the value imported and
+                // before validation (REC-06 v1.5 §2.1b). 🔸 A refused row gives
+                // them back, but for a number refused itself.
+                let next = (new && opts.auto_enter).then(|| {
+                    let next = db.tables[ti].next_serials();
+                    db.take_serials(table, r, crate::When::Commit);
+                    next
+                });
+                // Stored calculations follow the values imported (CAL-03).
+                let keys = crate::stored::changed_keys(&before, &db.tables[ti].records[r].values);
+                db.recalc(table, r, &keys);
+                let old = (!new).then_some(&before);
+                known.moved(old, Some(&db.tables[ti].records[r].values));
+                db.release(table, r);
+                let invalid = db.validate_known(table, r, &known);
+                // UM08, UM09: the value goes, not the row. A field that may not
+                // be empty refuses the row, as does a unique value already there
+                // for a new record (UM11 to UM13).
+                let wrong = |e: &&crate::Invalid| {
+                    let row = e.rule == Rule::NotEmpty || new && e.rule == Rule::Unique;
+                    e.always && !row && values.iter().any(|v| v.0 == e.field)
+                };
+                let wrong: Vec<_> = invalid.iter().filter(wrong).collect();
+                if !wrong.is_empty() {
+                    report.errors.extend(wrong.iter().map(|e| RowError {
+                        row: line,
+                        field: e.field,
+                        rule: e.rule,
+                        skipped: false,
+                        dropped: true,
+                    }));
+                    let wrong: Vec<u32> = wrong.iter().map(|e| e.field).collect();
+                    values.retain(|v| !wrong.contains(&v.0));
+                    known.moved(Some(&db.tables[ti].records[r].values), old);
+                    if let Some(next) = next {
+                        db.tables[ti].restore_serials(next, &[]);
+                    }
+                    db.tables[ti].records[r].values = before.clone();
                     continue;
                 }
-                rejected |= e.always;
-                if e.always && !off {
-                    used.push(e.field);
+                let (mut rejected, mut used) = (false, Vec::new());
+                for e in invalid {
+                    // §2.1b: a required serial field left empty, its auto-enter
+                    // options off, does not refuse the row. 🔸 Not observed for
+                    // other fields.
+                    let serial = db.tables[ti].field(e.field);
+                    let serial = serial.is_some_and(|f| f.def.auto_serial());
+                    let off = !opts.auto_enter || opts.auto_off.contains(&e.field);
+                    if new && off && serial && e.rule == Rule::NotEmpty {
+                        let id = db.tables[ti].records[r].id;
+                        report.unnumbered.push((id, e.field));
+                        continue;
+                    }
+                    rejected |= e.always;
+                    if e.always && !off {
+                        used.push(e.field);
+                    }
+                    report.errors.push(RowError {
+                        row: line,
+                        field: e.field,
+                        rule: e.rule,
+                        skipped: e.always,
+                        dropped: false,
+                    });
                 }
-                report.errors.push(RowError {
-                    row: line,
-                    field: e.field,
-                    rule: e.rule,
-                    skipped: e.always,
-                });
-            }
-            if rejected {
-                skipped_row = true;
-                known.moved(Some(&db.tables[ti].records[r].values), old);
+                if rejected {
+                    skipped_row = true;
+                    known.moved(Some(&db.tables[ti].records[r].values), old);
+                    if new {
+                        db.tables[ti].records.remove(r);
+                        if let Some(next) = next {
+                            db.tables[ti].restore_serials(next, &used);
+                        }
+                    } else {
+                        db.tables[ti].records[r].values = before;
+                    }
+                    continue 'records;
+                }
+                // A lookup or an auto-enter calculation may write a match field.
+                if let Some(at) = place.get(&r) {
+                    let (was, is) = (key_of(&before), key_of(&db.tables[ti].records[r].values));
+                    if was != is {
+                        for i in at {
+                            by_key.entry(was.clone()).or_default().remove(i);
+                            by_key.entry(is.clone()).or_default().insert(*i);
+                        }
+                    }
+                }
+                let id = db.tables[ti].records[r].id;
                 if new {
-                    db.tables[ti].records.remove(r);
-                    if let Some(next) = next {
-                        db.tables[ti].restore_serials(next, &used);
-                    }
+                    report.added.push(id);
                 } else {
-                    db.tables[ti].records[r].values = before;
+                    report.updated.push(id);
                 }
-                continue;
-            }
-            // A lookup or an auto-enter calculation may write a match field.
-            if let Some(at) = place.get(&r) {
-                let (was, is) = (key_of(&before), key_of(&db.tables[ti].records[r].values));
-                if was != is {
-                    for i in at {
-                        by_key.entry(was.clone()).or_default().remove(i);
-                        by_key.entry(is.clone()).or_default().insert(*i);
-                    }
+                // Several source rows may match it: found once.
+                if found_now.insert(r) {
+                    report.found.push(r);
                 }
-            }
-            let id = db.tables[ti].records[r].id;
-            if new {
-                report.added.push(id);
-            } else {
-                report.updated.push(id);
-            }
-            // Several source rows may match it: found once.
-            if found_now.insert(r) {
-                report.found.push(r);
+                break;
             }
         }
         if skipped_row {
@@ -1136,18 +1182,18 @@ mod tests {
             };
             let rows = vec![vec!["c".into()], vec!["x".into(), "y".into()]];
             import(&mut db, T, &[0], rows, &o).unwrap();
-            assert_eq!(now(&db, 0), ["c", city], "{format:?}");
+            // (The match field is not written.)
+            assert_eq!(now(&db, 0), ["C", city], "{format:?}");
         }
     }
 
-    /// A space in a number match field is no value: the row does not go to
-    /// the records whose field is empty.
+    /// UM02: a space in a number match field goes to the records whose field
+    /// is empty, which it does not write without « add remaining data ».
     #[test]
-    fn a_blank_number_matches_no_record() {
+    fn a_blank_number_matches_an_empty_one() {
         let mut db = sample();
         db.tables[0].records[0].values.remove(&AMOUNT);
         let city = |db: &Database| db.tables[0].records[0].values[&CITY].clone();
-        let before = city(&db);
         let mode = Mode::Update {
             match_fields: vec!["Amount".into()],
             add_remaining: false,
@@ -1160,7 +1206,59 @@ mod tests {
         )
         .unwrap();
         let r = import(&mut db, T, &[0, 1, 2], rows, &opts(Format::Csv, mode)).unwrap();
-        assert_eq!((city(&db), r.updated.len(), r.skipped), (before, 0, 1));
+        assert_eq!((city(&db).as_str(), r.updated.len()), ("Wrong", 1));
+        assert!(!db.tables[0].records[0].values.contains_key(&AMOUNT));
+    }
+
+    /// IO-01 v1.6 §2.7, UM01 to UM13: the match field is written with « add
+    /// remaining data » only, and a value its validation « always » refuses
+    /// is left out, not its row; but for an added record with a unique value
+    /// already there.
+    #[test]
+    fn a_refused_value_is_left_out() {
+        let run = |rows: &[u8], mode: Mode| {
+            let mut db = sample();
+            let t = &mut db.tables[0];
+            let rule = |f: &mut crate::Field, unique: bool| {
+                f.def.options.resize(26, 0);
+                let o = f.def.store_options().with_validate_always(true);
+                let o = o.with_unique(unique).with_in_range(!unique);
+                f.def.options[2..24].copy_from_slice(&o.bytes());
+            };
+            let at = |t: &crate::Table, id| t.fields.iter().position(|f| f.id == id).unwrap();
+            let (amount, city) = (at(t, AMOUNT), at(t, CITY));
+            rule(&mut t.fields[amount], false);
+            t.fields[amount].range = Some(("1".into(), "10".into()));
+            rule(&mut t.fields[city], true);
+            for (i, r) in t.records.iter_mut().enumerate() {
+                let n = i + 1;
+                r.values = [(NAME, format!("n{n}")), (AMOUNT, n.to_string())].into();
+                r.values.insert(CITY, format!("c{n}"));
+            }
+            let rows = read_rows(Format::Csv, rows).unwrap();
+            let r = import(&mut db, T, &[0, 1, 2], rows, &opts(Format::Csv, mode)).unwrap();
+            let of = |i: usize| {
+                let v = &db.tables[0].records[i].values;
+                [NAME, AMOUNT, CITY].map(|f| v.get(&f).cloned().unwrap_or_default())
+            };
+            let all: Vec<_> = (0..db.tables[0].records.len()).map(of).collect();
+            (all, r.code(0))
+        };
+        let (all, code) = run(b"Name,Amount,City\nA,5,x\nB,50,y\nC,6,c1\n", Mode::Add);
+        assert_eq!((all.len(), code), (7, REFUSED));
+        assert_eq!(all[5..], [["A", "5", "x"], ["B", "", "y"]]);
+        for (add_remaining, name, amount) in [(false, "n1", "02"), (true, "N1", "02")] {
+            let by = |f: &str| Mode::Update {
+                match_fields: vec![f.into()],
+                add_remaining,
+            };
+            let (all, code) = run(b"Name,Amount,City\nN1,50,new\nn2,7,c3\n", by("Name"));
+            assert_eq!(code, REFUSED);
+            assert_eq!(all[..2], [[name, "1", "new"], ["n2", "7", "c2"]]);
+            let (all, code) = run(b"Amount,Name\n02,x\n", by("Amount"));
+            let amount = if add_remaining { amount } else { "2" };
+            assert_eq!((&all[1], code), (&["x", amount, "c2"].map(String::from), 0));
+        }
     }
 
     #[test]
@@ -1186,7 +1284,8 @@ mod tests {
                 row: 3,
                 field: NAME,
                 rule: Rule::NotEmpty,
-                skipped: true
+                skipped: true,
+                dropped: false
             }]
         );
         assert_eq!(db.tables[0].records.len(), 6);

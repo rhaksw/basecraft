@@ -1421,6 +1421,10 @@ impl Database {
         let mut fresh = Database::load_except(&new, self.access.session.clone(), &kept)?;
         // Calculations defined or changed, by table (CAL-03 §2.1).
         let mut defined = Vec::new();
+        // Fields that became dates or timestamps.
+        let mut dated = Vec::new();
+        // Fields of another type than before, by table.
+        let mut retyped = Vec::new();
         // The formulas before the edit, with the names after it: the same
         // text may name another field once two were renamed.
         let mut was = None;
@@ -1452,6 +1456,17 @@ impl Database {
                 .map(|f| f.id)
                 .collect();
             defined.push((t.id, changed));
+            let other = |f: &&Field| old.field(f.id).is_some_and(|o| o.data_type != f.data_type);
+            let other: Vec<u32> = t.fields.iter().filter(other).map(|f| f.id).collect();
+            if !other.is_empty() {
+                retyped.push((t.id, other));
+            }
+            let is_dated = |f: &Field| matches!(f.data_type, DataType::Date | DataType::Timestamp);
+            let now_dated = |f: &&Field| {
+                let text = |o: &Field| o.kind == FieldKind::Normal && o.data_type == DataType::Text;
+                f.kind == FieldKind::Normal && is_dated(f) && old.field(f.id).is_some_and(text)
+            };
+            dated.extend(t.fields.iter().filter(now_dated).map(|f| (t.id, f.id)));
             // The results of a calculation made unstored go (GLB-D1 R12).
             let ids: BTreeSet<u32> = (t.fields.iter())
                 .filter(|f| {
@@ -1555,10 +1570,51 @@ impl Database {
         fresh.container_folders = std::mem::take(&mut self.container_folders);
         *self = fresh;
         *file = new;
+        for (t, f) in dated {
+            self.expand_dates(t, f);
+        }
         for (t, fields) in defined {
             self.redefine(t, &fields);
         }
+        // SCH-02 v1.6 §2.9 (T06): the stored calculations that read them.
+        for (t, fields) in retyped {
+            for r in 0..self.table(t).map_or(0, |t| t.records.len()) {
+                self.recalc(t, r, &fields);
+            }
+        }
         Ok(())
+    }
+
+    /// SCH-02 v1.5 §2.9 (T02 to T04): the texts of a field that becomes a
+    /// date are written as whole dates, the year's four digits included:
+    /// else `3/4` would be another day next year. 🔸 One that is no date
+    /// stays; a text that is a timestamp stays one in a timestamp field.
+    fn expand_dates(&mut self, table: u32, field: u32) {
+        let loc = self.locale.clone();
+        let Some(t) = self.tables.iter_mut().find(|t| t.id == table) else {
+            return;
+        };
+        let dt = t.field(field).map_or(DataType::Text, |f| f.data_type);
+        let whole = |v: &mut String| {
+            let stamp = typed_in(v, DataType::Timestamp, &loc);
+            let day = (typed_in(v, DataType::Date, &loc).to_date()).or_else(|| stamp.to_date());
+            let Some(day) = day.filter(|_| !v.trim().is_empty()) else {
+                return;
+            };
+            let timed = v.trim().contains(char::is_whitespace);
+            *v = match stamp.plain_ref() {
+                Value::Timestamp(_) if timed && dt == DataType::Timestamp => {
+                    stored_text(&stamp, &loc)
+                }
+                _ => stored_text(&Value::Date(day), &loc),
+            };
+        };
+        let of = |k: &u32| split_rep_key(*k).0 == field;
+        for r in t.records.iter_mut() {
+            (r.values.iter_mut().filter(|(k, _)| of(k))).for_each(|(_, v)| whole(v));
+            r.styles.retain(|k, _| !of(k));
+        }
+        (t.globals.iter_mut().filter(|(k, _)| of(k))).for_each(|(_, v)| whole(v));
     }
 
     /// Erases every value of field `field` of `table`, global or in the

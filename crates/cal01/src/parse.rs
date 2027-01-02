@@ -10,6 +10,9 @@ use crate::{Context, SyntaxError, Value};
 use cal02::{Number, text_to_number};
 use fmlocale::LocaleElements;
 
+/// What a formula shows, between `<` and `>`, for a deleted custom function.
+const MISSING_FUNCTION: &str = "Function Missing";
+
 /// A parsed formula.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
@@ -601,9 +604,27 @@ impl Parser<'_> {
                 name,
                 rep: self.repetition()?,
             }),
+            // `<Function Missing> ( … )`, in a stored formula whose custom
+            // function was deleted: `?` (CAL-03 v1.3 §2.3.2, E14, E15).
+            Tok::Cmp(Cmp::Lt) if self.ctx.deferred_checks() && self.missing_function() => {
+                self.bump();
+                self.bump();
+                if self.peek() == &Tok::LParen {
+                    self.bump();
+                    self.args("", 0, usize::MAX)?;
+                }
+                Ok(Expr::Lit(Value::Text("?".into())))
+            }
             Tok::Err(c) => self.err(c, i),
             _ => self.err(1204, i),
         }
+    }
+
+    /// Whether the name [`MISSING_FUNCTION`] and its `>` come next.
+    fn missing_function(&self) -> bool {
+        let gt = self.toks.get(self.pos + 1).map(|t| &t.tok);
+        matches!(self.peek(), Tok::Word(w) if w == MISSING_FUNCTION)
+            && gt == Some(&Tok::Cmp(Cmp::Gt))
     }
 
     /// After an operand, where only an operator or a closer may follow.

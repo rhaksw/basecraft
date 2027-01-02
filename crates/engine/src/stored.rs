@@ -366,6 +366,10 @@ impl Slots for Rec<'_> {
             return (Value::empty(), Seen::default());
         };
         let mut ctx = self.ctx(to, rep, pending);
+        // CAL-03 v1.3 §2.3.1 (E09 to E12): `Self` is the result held so far.
+        if src.contains("Self") {
+            ctx.self_value = Some(self.held(f, rep));
+        }
         // CAL-04 §2.5: a failed formula holds `?`.
         let v = calc::evaluate(src, &mut ctx)
             .map(|v| crate::calc_result(v, dt, &self.db.locale))

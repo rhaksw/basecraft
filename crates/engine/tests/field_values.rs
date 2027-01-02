@@ -1391,3 +1391,96 @@ fn a_formula_that_read_only_empty_fields_is_empty() {
         check(&db, want, when);
     }
 }
+
+/// SCH-02 v1.5 §2.9 (T02 to T04): the texts of a field that becomes a date
+/// are written as whole dates; what is no date stays.
+#[test]
+fn texts_become_whole_dates() {
+    let (mut file, mut db, t) = new_file();
+    let f = add(
+        &mut db,
+        &mut file,
+        t,
+        &[FieldSpec::new("td", DataType::Text)],
+    )[0];
+    let year = calc::functions::builtin_get("CurrentDate")
+        .unwrap()
+        .to_date();
+    let year = calc::value::civil(year.unwrap()).0;
+    let texts = ["3/4", "3/4/21", "3/4/2021 10:00", "abc", ""];
+    for s in texts {
+        let r = db.new_record(t).unwrap();
+        db.set_values(t, r, &[(f, s.into())]);
+    }
+    db.set_field(&mut file, t, f, &FieldSpec::new("td", DataType::Date))
+        .unwrap();
+    let now: Vec<_> = (0..5).map(|r| raw(&db, t, r, f)).collect();
+    let whole = |y: i64| {
+        let day = calc::value::Value::Date(calc::value::day_number(y, 4, 3));
+        engine::stored_text(&day, &db.locale)
+    };
+    assert_eq!(
+        now,
+        [
+            whole(year),
+            whole(2021),
+            whole(2021),
+            "abc".into(),
+            String::new()
+        ]
+    );
+}
+
+/// CAL-03 v1.3 §2.3.1 and SCH-02 v1.6 §2.9 (T06): `Self` in a stored
+/// calculation adds to what it held at each write of a field it names, and a
+/// field's new type evaluates what reads it at once.
+#[test]
+fn stored_calculations_with_self_and_a_new_type() {
+    let (mut file, mut db, t) = new_file();
+    let own = [
+        FieldSpec::new("nq", DataType::Number),
+        FieldSpec::new("tx", DataType::Text),
+        FieldSpec::new("other", DataType::Text),
+        FieldSpec::calculated("sum", DataType::Number, "nq + Self"),
+        FieldSpec::calculated("lt", DataType::Text, "If ( tx < 9 ; \"lt\" ; \"ge\" )"),
+    ];
+    let f = add(&mut db, &mut file, t, &own);
+    let r = db.new_record(t).unwrap();
+    let sum = |db: &Database| db.value(t, r, f[3]).to_text();
+    for (field, v, want) in [(0, "5", "5"), (0, "2", "7"), (2, "x", "7"), (0, "2", "9")] {
+        db.set_values(t, r, &[(f[field], v.into())]);
+        db.commit_record(t, r);
+        assert_eq!(sum(&db), want);
+    }
+    db.set_values(t, r, &[(f[1], "10".into())]);
+    assert_eq!(db.value(t, r, f[4]).to_text(), "lt");
+    let number = FieldSpec::new("tx", DataType::Number);
+    db.set_field(&mut file, t, f[1], &number).unwrap();
+    assert_eq!(db.value(t, r, f[4]).to_text(), "ge");
+    assert_eq!(sum(&db), "9");
+}
+
+/// CAL-03 v1.3 §2.3.2: once its custom function is deleted, a formula still
+/// gives what does not need it, and a stored result stays.
+#[test]
+fn a_deleted_function_leaves_the_rest_of_the_formula() {
+    let (mut file, mut db, t) = new_file();
+    let spec = fmp12::schema_edit::CustomFunctionSpec {
+        name: "gone".into(),
+        params: vec!["x".into()],
+        formula: "x * 100".into(),
+        ..Default::default()
+    };
+    let id = db.add_custom_function(&mut file, &spec).unwrap();
+    let own = [
+        unstored("a", DataType::Number, "If ( 0 ; gone ( 1 ) ; 5 )"),
+        unstored("b", DataType::Text, "gone ( 1 ) & \"x\""),
+        FieldSpec::calculated("c", DataType::Text, "gone ( 1 ) & \"x\""),
+    ];
+    let f = add(&mut db, &mut file, t, &own);
+    let r = db.new_record(t).unwrap();
+    let now = |db: &Database| [0, 1, 2].map(|i| db.value(t, r, f[i]).to_text());
+    assert_eq!(now(&db), ["5", "100x", "100x"]);
+    db.delete_custom_function(&mut file, id).unwrap();
+    assert_eq!(now(&db), ["5", "?x", "100x"]);
+}

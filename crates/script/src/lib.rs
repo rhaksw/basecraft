@@ -86,6 +86,7 @@ pub mod error {
     pub const RELATION_MISSING: u32 = 103;
     pub const LAYOUT_MISSING: u32 = 105;
     pub const TABLE_MISSING: u32 = 106;
+    pub const IMPORT_ORDER: u32 = 409;
     /// The field has no such repetition (SCR-D2 R15).
     pub const REPETITION_MISSING: u32 = 111;
     /// Go to Object, Set Web Viewer: no object of that name (FileMaker 26).
@@ -3744,12 +3745,23 @@ impl Engine {
         let own = db.same_record(to, f.to);
         let rep = f.repetition.max(1).into();
         let key = engine::rep_key(f.field, rep);
+        // REC-07 v1.7.2 §2.12, X89: those another window edits stay, and 201.
+        let mut held = std::collections::BTreeSet::new();
+        if host.db().foreign(table).is_none() {
+            let all = records.iter().map(|x| x.1);
+            held.extend(all.filter(|&r| self.free(host, table, &[r]).is_err()));
+        }
+        let left = match held.is_empty() {
+            true => Ok(()),
+            false => Err(engine::FIELD_DENIED),
+        };
+        let db = host.db();
         if choice.how == ReplaceHow::Calc {
             // Evaluated per record, with the script's variables.
             let c = choice.calc.as_ref().ok_or(error::NOT_GIVEN)?;
             let full = db.access.elevated;
             let (mut i, mut done) = (0, Ok(()));
-            for &(parent, r) in records {
+            for &(parent, r) in records.iter().filter(|x| !held.contains(&x.1)) {
                 // In the found set's order.
                 while w.found.get(i).is_some_and(|&x| x != parent) {
                     i += 1;
@@ -3785,7 +3797,7 @@ impl Engine {
             let now = host.window();
             now.current = w.current;
             (now.portal_row, now.portal_record) = (w.portal_row, w.portal_record);
-            return done;
+            return done.and(left);
         }
         if choice.how == ReplaceHow::Serial {
             if !engine::replace::takes_serials(db, table, f.field) {
@@ -3795,7 +3807,9 @@ impl Engine {
             let (values, next) =
                 fieldsteps::serials(&choice.initial, choice.increment, records.len());
             let mut n = 0;
-            for (&(_, r), v) in records.iter().zip(values) {
+            // (A number is used up for each of those that stay.)
+            let all = records.iter().zip(values);
+            for (&(_, r), v) in all.filter(|x| !held.contains(&x.0.1)) {
                 let with = ReplaceWith::Value(v);
                 let db = host.db();
                 n += replace_field_contents(db, table, &[r], key, &with, auto_enter)
@@ -3805,13 +3819,14 @@ impl Engine {
             if choice.update && n > 0 {
                 db.set_next_serial(table, f.field, next);
             }
-            return Ok(());
+            return left;
         }
         let with = ReplaceWith::Value(Self::current_contents(host, f)?);
-        let records: Vec<usize> = records.iter().map(|x| x.1).collect();
+        let records = records.iter().map(|x| x.1);
+        let records: Vec<usize> = records.filter(|r| !held.contains(r)).collect();
         replace_field_contents(host.db(), table, &records, key, &with, auto_enter)
             .map_err(|_| error::FIELD_MISSING)?;
-        Ok(())
+        left
     }
 
     /// « Current contents » of field `f`: the active portal row's, else the

@@ -149,6 +149,7 @@ pub fn t(key: &'static str) -> &'static str {
         "Total records skipped due to errors:" => {
             "Total des enregistrements ignorés en raison d'erreurs :"
         }
+        LEFT_OUT => "Valeurs non valides laissées de côté :",
         UNREAD_FILES => "Fichiers conteneurs non importés car conservés hors du fichier source :",
         "Export Records…" => "Exporter des enregistrements…",
         // IO-02 §2.1, §2.5 (🔸 the English).
@@ -372,6 +373,8 @@ const SOURCE_CHARSETS: [Result<Charset, &str>; 10] = [
     Err("Korean (EUC-KR)"),
 ];
 
+/// The import summary's line for the values a validation refused.
+const LEFT_OUT: &str = "Values left out because they are not valid:";
 /// The import summary's line for container files the source only refers to.
 const UNREAD_FILES: &str =
     "Container files not imported because they are kept outside the source file:";
@@ -2629,6 +2632,10 @@ impl App {
                     t("Total records skipped due to errors:"),
                     rep.skipped
                 );
+                let left = rep.errors.iter().filter(|e| e.dropped).count();
+                if left > 0 {
+                    summary += &format!("\n{} {left}", t(LEFT_OUT));
+                }
                 if !unread.is_empty() {
                     summary += &format!("\n{} {unread}", t(UNREAD_FILES));
                 }

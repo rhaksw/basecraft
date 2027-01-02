@@ -130,6 +130,15 @@ All notable changes to BaseCraft are listed here. The format follows
 - A calculation that is not evaluated when all its fields are empty follows FileMaker's rule: what counts is the fields it read. `If ( Name = "" ; "none" ; City )` is empty while Name is, and a formula that uses IsEmpty or GetAsBoolean always gives its result.
 - Go to Layout enters a layout whose table occurrence was deleted from the relationships graph, which shows no records. Before, the script stayed on the layout it was on, and its next steps, such as Delete All Records, changed that layout's records.
 - Replace Field Contents and Replace All no longer put in a value outside the range of a field whose validation is always done and can't be overridden.
+- Importing with Update matching records or Add: a value that its field's validation refuses is left out, and the rest of the row is imported, as in FileMaker. Before, the whole row was refused. A row without a required value, or a new one with a unique value already there, is still refused.
+- Importing with Update matching records: a row without a value goes to the records whose number match field is empty, the match field itself is written only with "Add remaining data as new records", and repetitions that the source does not give stay.
+- The script step Import Records with Replace, into another table than the layout's, gives error 409. Before, it replaced the first records of that table.
+- Replace Field Contents leaves the records that are open in another window, and says so.
+- Changing a text field's type to Date or Timestamp writes its dates with their whole year, as the message says. Before, `3/4` stayed as it was and became another day the next year.
+- A file changed in BaseCraft opens on the layout it was left on, with the same records found and the same current one, in FileMaker too. Thank you to [@rhaksw](https://github.com/rhaksw) (#186).
+- A stored calculation that uses Self, such as `Total + Self`, reads its own last result. Before, it gave `?`.
+- Changing a field's type evaluates at once the stored calculations that read it.
+- After a custom function is deleted, only the part of a formula that calls it gives `?`; the rest still counts.
 - Transactions: a Commit Transaction step in a sub-script no longer commits the transaction of the script that called it. Leaving a loop from inside a transaction reverts it at once. When the record being edited can't be committed, Open Transaction skips its whole block. Commit Transaction checks and commits the record still open in the window where the transaction began, even when another window is in front.
 - Checking a box of a checkbox set adds its value after the others, and unchecking it removes one line. The other lines of the field keep their order, duplicates included.
 - Relookup Field Contents leaves the records that are open in another window, and says so. A record committed in another window during a transaction stays when the transaction is reverted.

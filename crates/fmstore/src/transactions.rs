@@ -65,7 +65,7 @@ pub const NO_TRANSACTION: u16 = 3;
 /// 104, 105 and the custom 5000–5499 among them).
 /// 204 does not either: only a sort gives it, which changes no data.
 pub fn reverts_on_error(code: u16) -> bool {
-    matches!(code, 200..=203 | 205..=399 | 500..=599)
+    matches!(code, 200..=203 | 205..=399 | 500..=599 | 729)
 }
 
 /// *Annuler la transaction* with its options on (v1.3 §2.9), once it

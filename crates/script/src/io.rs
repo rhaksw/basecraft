@@ -806,6 +806,11 @@ impl Engine {
                 }
             }
         };
+        // IO-01 v1.6 §2.7, UM15: there is no found set to replace in a table
+        // that is not the layout's.
+        if tid != table && matches!(opts.mode, engine::import::Mode::Replace { .. }) {
+            return Err(error::IMPORT_ORDER);
+        }
         let opts = engine::import::Options {
             pictures: files.pictures,
             containers: files.containers,

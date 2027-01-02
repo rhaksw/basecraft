@@ -1540,6 +1540,26 @@ fn script_steps_run_lookups() {
         .map(|&r| h.db.value(inv, r, cid).to_text())
         .collect();
     assert_eq!(ids, ["10", "15"]);
+    // X89: a record another window edits stays, its number used up.
+    let first = h.win.found[0];
+    h.elsewhere = h.db.table(inv).map(|t| t.records[first].id);
+    serial.raw_params.kv.insert(
+        (vec![131], 1),
+        "20".bytes().map(|b| b ^ fmp12::XOR).collect(),
+    );
+    assert_eq!(e.run_step(&mut h, &serial).last_error, 201);
+    h.elsewhere = None;
+    let now = h
+        .win
+        .found
+        .iter()
+        .map(|&r| h.db.value(inv, r, cid).to_text());
+    assert_eq!(now.collect::<Vec<_>>(), ["10", "25"]);
+    serial.raw_params.kv.insert(
+        (vec![131], 1),
+        "10".bytes().map(|b| b ^ fmp12::XOR).collect(),
+    );
+    assert_eq!(e.run_step(&mut h, &serial).last_error, 0);
     // Perform Find/Replace, Replace All of "1" by "2" ([128] = 3), whole
     // word ([133]): "10" and "15" do not match, "1" would.
     let mut fr = raw_step(

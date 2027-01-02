@@ -900,7 +900,7 @@ fn relookup_in_the_other_file() {
 }
 
 /// Records imported into the other file's table: values read in this
-/// file's formats and kept in its own; a row that fails a field validated
+/// file's formats and kept in its own; a value that fails a field validated
 /// « always » is left out; an update changes the records it matches.
 #[test]
 fn import_into_the_other_file() {
@@ -932,7 +932,8 @@ fn import_into_the_other_file() {
     };
     let new = rows(&[&["3", "1.5", "ok"], &["4", "2.5", "too long"]]);
     let rep = import(&mut x.db, ext, &[], new, &opts).unwrap();
-    assert_eq!((rep.added.len(), rep.updated.len()), (1, 0));
+    assert_eq!((rep.added.len(), rep.updated.len()), (2, 0));
+    assert!(rep.errors[0].dropped);
     let opts = Options {
         mapping: by(&["Secret", "Amount"]),
         mode: Mode::Update {
@@ -952,7 +953,7 @@ fn import_into_the_other_file() {
         Ok::<_, u32>(())
     })
     .unwrap();
-    assert_eq!(amounts, ["30", "7,25", "10", "20", "1,5"]);
+    assert_eq!(amounts, ["30", "7,25", "10", "20", "1,5", "2,5"]);
     // Nothing matches: nothing to write.
     let new = rows(&[&["s9", "1"]]);
     import(&mut x.db, ext, &[0], new, &opts).unwrap();
@@ -1120,8 +1121,7 @@ fn bulk_changes_write_what_the_file_itself_would() {
         assert!(save(&mut x, &o).bytes() == want, "change {i}");
     }
     // Import « replace », in the found set's order, then « update »: a row
-    // whose Code is taken is left out, its record stays in the found set, the
-    // rest is added at the end.
+    // whose Code is taken leaves its record's, the rest is added at the end.
     let run = |db: &mut Database, t: u32| {
         let opts = |mode, map: &[&str]| Options {
             mapping: by(map),
@@ -1147,14 +1147,14 @@ fn bulk_changes_write_what_the_file_itself_would() {
     let want = run(&mut own, t);
     let mut x = writable(&o, Database::load(&o).unwrap());
     assert_eq!(run(&mut x.db, x.ext), want);
-    assert_eq!((&*want.0.found, want.0.skipped), (&[3, 1, 0, 4][..], 1));
+    assert_eq!((&*want.0.found, want.0.skipped), (&[3, 1, 0, 4][..], 0));
     let o2 = save(&mut x, &o);
     let own = Database::load(&o.replaced(own.save(&o).unwrap()).unwrap()).unwrap();
     let got = Database::load(&o2).unwrap();
     for c in ["Cust", "Amount", "Secret", "Serial", "Code", "Twice"] {
         assert_eq!(column(&got, c), column(&own, c), "{c}");
     }
-    assert_eq!(column(&got, "Amount"), ["30", "21", "10", "11", "14"]);
+    assert_eq!(column(&got, "Amount"), ["13", "21", "10", "11", "14"]);
     let next = |db: &Database| db.tables[0].field(serial).unwrap().def.serial_next.clone();
     assert_eq!(next(&got), next(&own));
 }

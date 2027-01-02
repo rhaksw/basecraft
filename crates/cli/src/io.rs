@@ -285,6 +285,7 @@ pub fn import_file(d: &mut Doc, table: &str, source: Option<&str>, o: &Opts) -> 
             "field": t.field(e.field).map(|f| f.name.clone()),
             "rule": format!("{:?}", e.rule),
             "record_skipped": e.skipped,
+            "value_dropped": e.dropped,
         })).collect::<Vec<_>>(),
     }))
 }
