@@ -1650,7 +1650,8 @@ impl Designer {
 
     /// Takes back the history kept for this layout. The name and the
     /// catalog flags Manage Layouts changed since are no step of it, nor
-    /// are Table View's columns: its whole-layout states take them.
+    /// are Table View's columns and the view chosen in Browse mode: its
+    /// whole-layout states take them.
     pub fn with_history(mut self, kept: Option<KeptUndo>) -> Self {
         if let Some((was, mut h)) = kept.filter(|(l, _)| l.id == self.layout.id) {
             for s in h.states_mut().flatten() {
@@ -1662,6 +1663,10 @@ impl Designer {
                     l.flags = self.layout.flags;
                 }
                 l.take_table(&self.layout);
+                let view = self.layout.default_view();
+                if l.default_view() == was.default_view() && view != was.default_view() {
+                    l.set_default_view(view);
+                }
             }
             self.history = h;
         }

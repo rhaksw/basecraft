@@ -1493,20 +1493,36 @@ pub fn save_layouts_with_icons(
 
 /// Rebuilds `file` with edited layouts: their forms, then the columns of
 /// their tables ([`fmstore::layouts::set_table_columns`]), as a new one is
-/// made like its field on the form.
+/// made like its field on the form. The default view that Browse mode sets is
+/// written by itself ([`fmstore::layouts::set_layout_views`]): a rebuild
+/// moves most of a large file.
 pub fn save_layouts(file: &File, layouts: &[crate::layouts::Layout]) -> Result<Vec<u8>, Error> {
-    use fmstore::layouts::{TableColumn, set_table_columns};
+    use fmstore::layouts::{TableColumn, Views, set_layout_views, set_table_columns};
     let old = crate::layouts::layouts(file)?;
-    let table = |id| old.iter().find(|l| l.id == id).map(|l| &l.table);
-    let changed = |l: &&crate::layouts::Layout| table(l.id).is_some_and(|t| *t != l.table);
+    let stored = |id| old.iter().find(|l| l.id == id);
+    let changed = |l: &&crate::layouts::Layout| stored(l.id).is_some_and(|o| o.table != l.table);
     let changed: Vec<_> = layouts.iter().filter(changed).collect();
+    let viewed = |l: &&crate::layouts::Layout| {
+        let was = stored(l.id).filter(|o| o.options != l.options);
+        was.is_some_and(|o| Views::decode(l.options).encode(o.usual_options()) == l.options)
+    };
+    let viewed: Vec<_> = layouts.iter().filter(viewed).collect();
     let mut forms = std::borrow::Cow::Borrowed(layouts);
-    if !changed.is_empty() {
+    if !changed.is_empty() || !viewed.is_empty() {
         for l in forms.to_mut() {
-            l.table = table(l.id).cloned().unwrap_or_default();
+            let was = stored(l.id);
+            l.table = was.map(|o| o.table.clone()).unwrap_or_default();
+            if let Some(o) = was.filter(|o| viewed.iter().any(|v| v.id == o.id)) {
+                l.options = o.options;
+            }
         }
     }
     let mut bytes = save_forms(file, old, &forms)?;
+    for l in viewed {
+        let views = Views::decode(l.options);
+        set_layout_views(&mut bytes, l.id, views, AUTHOR, Default::default())
+            .map_err(|e| Error::Layout(e.to_string()))?;
+    }
     for l in changed {
         let columns = l.table.columns.iter().map(|c| TableColumn {
             field: fmstore::scripts::FieldRef {

@@ -3933,7 +3933,7 @@ impl App {
             },
             Act::GoLayout(i) if mode == Mode::Layout => self.leave_layout(Then::Switch(i)),
             Act::GoLayout(i) => self.go_to_layout(i),
-            Act::SetView(v) => self.set_view(v),
+            Act::SetView(v) => self.choose_view(v),
             Act::Toolbar => self.win.toolbar = !self.win.toolbar,
             Act::FormattingBar => self.menu_state.formatting_bar ^= true,
             Act::Show(i) => self.menu_state.show.0[i] ^= true,

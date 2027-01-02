@@ -1406,7 +1406,7 @@ agree). `fmp12::layouts::setup`.
   | `0x40` | "Use fixed page margins" |
   | `0x80` | "Facing pages" |
   | `0x100` | "Print in n columns" |
-  | `0x200` | default view List; `0x4200` Table; neither = Form |
+  | `0x200` | default view List; `0x4200` Table; neither = Form. FileMaker 26 stores the view chosen last in Browse or Find mode here, at once; not the one a script sets |
   | `0x400` | columns "Down first" (else "Across first") |
   | `0x8000` | "Enable Quick Find" **off** |
   | `0x400_0000` | Table view's columns are in an order of their own. "Modify Table View" › + in FileMaker 26 keeps that order with this bit, and goes back to the form's without it. Widths, hidden and added columns do not set it, the table's own « + » does |

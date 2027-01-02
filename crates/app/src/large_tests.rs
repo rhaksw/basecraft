@@ -1755,6 +1755,63 @@ fn layout_mode_keeps_table_views_columns() {
     assert!(columns(&h) == now && own_order(&h, l));
 }
 
+/// The view chosen in the toolbar is the layout's in the file, in Find mode
+/// too, and Layout mode's undo keeps it. What a script sets is not, nor is a
+/// view chosen while it shows already.
+#[test]
+fn the_file_keeps_the_view_chosen() {
+    let (bytes, i, l) = tabled();
+    let kept = |h: &Harness<'_, App>| {
+        let file = fmp12::File::from_bytes(saved(h)).unwrap();
+        let all = fmp12::layouts::layouts(&file).unwrap();
+        all.iter().find(|x| x.id == l).unwrap().default_view()
+    };
+    // (As a script sets it.)
+    let mut h = opened_on(bytes, l);
+    let was = saved(&h);
+    button(&mut h, "Table View");
+    assert!(!h.state().dirty && saved(&h) == was);
+    button(&mut h, "List View");
+    assert!(h.state().dirty);
+    assert_eq!(kept(&h), 1);
+    let mut app = App::default();
+    app.open("Big".into(), saved(&h));
+    let all = &app.doc.as_ref().unwrap().layouts;
+    app.layout = all.iter().position(|x| x.id == l).unwrap();
+    let mut again = harness_for(app);
+    again.run_steps(2);
+    assert_eq!(again.state().view, View::List);
+    h.state_mut().enter_find();
+    h.run_steps(2);
+    button(&mut h, "Table View");
+    assert_eq!(kept(&h), 2);
+    button(&mut h, "Cancel Find");
+    in_layout_mode(&mut h, i.name, |ds| ds.add_part(part::FOOTER, None));
+    button(&mut h, "Form View");
+    in_layout_mode(&mut h, i.name, |ds| ds.undo());
+    assert_eq!(kept(&h), 0);
+}
+
+/// Nothing changes in a read-only file, nor for an account that may not
+/// change layouts.
+#[test]
+fn views_the_file_does_not_keep() {
+    let (bytes, _, l) = tabled();
+    let cases: [fn(&mut App); 2] = [
+        |a| a.doc.as_mut().unwrap().db.access.read_only = true,
+        |a| crate::ui_tests::restrict(a, |_| {}),
+    ];
+    for (n, change) in cases.into_iter().enumerate() {
+        let mut h = opened_on(bytes.clone(), l);
+        change(h.state_mut());
+        h.run_steps(2);
+        let was = saved(&h);
+        button(&mut h, "List View");
+        assert_eq!(h.state().view, View::List, "case {n}");
+        assert!(!h.state().dirty && saved(&h) == was, "case {n}");
+    }
+}
+
 /// The fields of the columns Save writes for layout `l`, left to right.
 fn written(h: &Harness<'_, App>, l: u32) -> Vec<u32> {
     let columns = fmstore::layouts::table_columns(&saved(h), l).unwrap();

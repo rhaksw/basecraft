@@ -844,27 +844,36 @@ impl App {
         rows
     }
 
+    /// Whether the file keeps what Browse mode changes of layout `lid`: not a
+    /// hosted or a read-only one, nor for an account that may not change the
+    /// layout.
+    pub(crate) fn keeps_layout(&self, lid: u32) -> bool {
+        let may = |d: &Doc| {
+            !d.db.access.read_only && d.db.layout_access(lid) == fmp12::security::MODIFIABLE
+        };
+        !self.hosted() && self.doc.as_ref().is_some_and(may)
+    }
+
     /// Whether the file keeps a column of `field` (occurrence, field) in the
     /// table of layout `lid`; `change` then changes it, by its place among
-    /// the columns, and the file is saved. Not in a file, or by an account,
-    /// that may not change the layout, nor in a table BaseCraft does not
-    /// know ([`fmstore::layouts::table_columns`]): what changes there lasts
-    /// until the file closes.
+    /// the columns, and the file is saved. Not where the layout is not kept
+    /// ([`App::keeps_layout`]), nor in a table BaseCraft does not know
+    /// ([`fmstore::layouts::table_columns`]): what changes there lasts until
+    /// the file closes.
     fn keep_column(
         &mut self,
         lid: u32,
         field: (u32, u32),
         change: impl Fn(&mut Vec<Column>, usize),
     ) -> bool {
-        let hosted = self.hosted();
+        let keeps = self.keeps_layout(lid);
         let Some(d) = self.doc.as_mut() else {
             return false;
         };
-        let may = d.db.layout_access(lid) == fmp12::security::MODIFIABLE;
         let known = fmstore::layouts::table_columns(d.file.bytes(), lid);
         let own = d.layouts.iter().find(|l| l.id == lid);
         let own = own.filter(|_| known.is_ok_and(|k| k.is_some()));
-        let Some(l) = own.filter(|_| !hosted && !d.db.access.read_only && may) else {
+        let Some(l) = own.filter(|_| keeps) else {
             return false;
         };
         let mut table = kept_table(d, l, field);
