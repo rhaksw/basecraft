@@ -9,6 +9,7 @@ use fmp12::layouts::CharStyle;
 use fmp12::theme::{INNER_BORDER, NORMAL, ObjectStyle, PropsExt, SELF, TEXT, Theme, Value, prop};
 use fmstore::pdf::Line;
 
+use crate::display::Words;
 use crate::lines::Part;
 
 /// The styles that change the case of a text.
@@ -390,19 +391,20 @@ impl Look {
 
     /// Paints text aligned inside the content area.
     pub fn paint_text(&self, painter: &egui::Painter, r: Rect, text: &str) {
-        self.paint_text_in(painter, r, r, text, false);
+        self.paint_text_in(painter, r, r, text);
     }
 
     /// The label of a button, broken between words to the content width.
     pub fn paint_label(&self, painter: &egui::Painter, r: Rect, text: &str) {
-        self.paint_text_in(painter, r, r, text, true);
+        let none = (&[][..], &[][..]);
+        self.paint_runs_in(painter, (r, r), text, none, true, str::to_string);
     }
 
     /// A field's name in Layout mode, clipped to `clip`, its text box, as
     /// its value in Browse mode (PRN-02 F31, F32).
     pub fn paint_name(&self, painter: &egui::Painter, r: Rect, clip: Rect, name: &str) {
         let clip = painter.clip_rect().intersect(clip);
-        self.paint_text_in(painter, r, clip, name, false);
+        self.paint_text_in(painter, r, clip, name);
     }
 
     /// Where the dotted line under a field's name `name` starts (APP-13
@@ -422,12 +424,11 @@ impl Look {
         self.faces == 0 && self.spacing == 1.0 && self.pitch.is_none()
     }
 
-    /// [`Self::paint_text`] clipped to `clip`; with `wrap` broken between
-    /// words to the content width.
-    fn paint_text_in(&self, painter: &egui::Painter, r: Rect, clip: Rect, text: &str, wrap: bool) {
+    /// [`Self::paint_text`] clipped to `clip`.
+    fn paint_text_in(&self, painter: &egui::Painter, r: Rect, clip: Rect, text: &str) {
         if !self.simple() {
             let none = (&[][..], &[][..]);
-            return self.paint_runs_in(painter, (r, clip), text, none, wrap, str::to_string);
+            return self.paint_runs_in(painter, (r, clip), text, none, false, str::to_string);
         }
         let c = self.content_rect(r);
         let x = [c.left(), c.center().x, c.right()][self.align as usize];
@@ -443,7 +444,7 @@ impl Look {
             text.replace('\r', "\n"),
             self.font(),
             self.color,
-            if wrap { c.width() } else { f32::INFINITY },
+            f32::INFINITY,
         );
         if let Some(s) = job.sections.first_mut() {
             s.format.italics = fake_italic;
@@ -457,7 +458,7 @@ impl Look {
         let mut at = anchor.anchor_size(egui::pos2(x, y), galley.size());
         // Text of several lines that does not fit starts at the top (P09;
         // LAY-08 §2.3: the first line of a field shows).
-        if (wrap || galley.rows.len() > 1) && galley.size().y > c.height() {
+        if galley.rows.len() > 1 && galley.size().y > c.height() {
             at = at.translate(Vec2::new(0.0, c.top() - at.top()));
         }
         let pos = at.min - galley.rect.min.to_vec2();
@@ -548,8 +549,8 @@ impl Look {
         }
     }
 
-    /// The paragraphs of a styled value where [`Self::paint_value`] draws
-    /// them, for an editor of several lines: with no case change, as in
+    /// The lines of a styled value where [`Self::paint_value`] draws them,
+    /// for an editor of several lines: with no case change, as in
     /// [`Self::value_layouter`].
     pub fn value_parts(&self, ctx: &egui::Context, r: Rect, st: &engine::Styled) -> Vec<Part> {
         let runs = uncased_runs(st);
@@ -572,9 +573,9 @@ impl Look {
         wrap: bool,
         f: impl Fn(&str) -> String,
     ) {
-        if runs.is_empty() && aligns.iter().all(|a| *a == 0) && self.simple() {
+        if !wrap && runs.is_empty() && aligns.iter().all(|a| *a == 0) && self.simple() {
             let text = fmp12::layouts::filled(text, f);
-            return self.paint_text_in(painter, r, clip, &text, wrap);
+            return self.paint_text_in(painter, r, clip, &text);
         }
         let p = painter.with_clip_rect(clip);
         for (part, bold) in self.laid(painter.ctx(), r, text, (runs, aligns), wrap, f) {
@@ -584,8 +585,8 @@ impl Look {
         }
     }
 
-    /// The paragraphs [`Self::paint_runs_in`] draws, each with a copy where
-    /// only its pieces in a font without a bold face are visible.
+    /// The lines [`Self::paint_runs_in`] draws, each with a copy where only
+    /// its pieces in a font without a bold face are visible.
     fn laid(
         &self,
         ctx: &egui::Context,
@@ -599,55 +600,122 @@ impl Look {
         let c = self.content_rect(r);
         // How much higher the last line is than its spacing makes it.
         let mut more = 0.0;
-        let galleys: Vec<_> = fmp12::layouts::filled_lines(text, runs, f)
-            .iter()
-            .map(|&(i, ref p)| {
-                // FileMaker: 1 left, 2 centre, 3 right, 4 full (drawn left).
-                let align = match aligns.get(i).copied().unwrap_or(0) {
-                    0 => self.align,
-                    2 => 1,
-                    3 => 2,
-                    _ => 0,
-                };
-                let (mut job, mut bold, made) = self.styled_job(p);
-                if wrap {
-                    let h = [egui::Align::Min, egui::Align::Center, egui::Align::Max];
-                    for j in [&mut job, &mut bold] {
-                        j.wrap.max_width = c.width();
-                        j.halign = h[align as usize];
-                    }
-                }
+        let mut parts = Vec::new();
+        for (i, words) in fmp12::layouts::filled_lines(text, runs, f) {
+            // FileMaker: 1 left, 2 centre, 3 right, 4 full (drawn left).
+            let align = match aligns.get(i).copied().unwrap_or(0) {
+                0 => self.align,
+                2 => 1,
+                3 => 2,
+                _ => 0,
+            };
+            let mut lines = vec![self.cased(words)];
+            if wrap {
+                lines = lines
+                    .iter()
+                    .flat_map(|l| self.broken(l, c.width()))
+                    .collect();
+            }
+            for line in &lines {
+                let (job, bold, made) = self.styled_job(line);
                 let (bold, _) = self.placed(lay(bold), &made);
                 let galley;
                 (galley, more) = self.placed(lay(job), &made);
-                (galley, bold, align)
-            })
-            .collect();
-        let height = more + galleys.iter().map(|g| g.0.size().y).sum::<f32>();
-        let rows: usize = galleys.iter().map(|g| g.0.rows.len()).sum();
+                // Where a text is broken, a line's last spaces do not count.
+                let w = match wrap {
+                    true => words_width(&galley),
+                    false => galley.size().x,
+                };
+                let x = [c.left(), c.center().x - w / 2.0, c.right() - w][align as usize];
+                let part = Part {
+                    galley,
+                    pos: egui::pos2(x, 0.0),
+                    align,
+                    ends: false,
+                };
+                parts.push((part, bold));
+            }
+            if let Some((last, _)) = parts.last_mut() {
+                last.ends = true;
+            }
+        }
+        if let Some((last, _)) = parts.last_mut() {
+            last.ends = false;
+        }
+        let height = more + (parts.iter()).map(|p| p.0.galley.size().y).sum::<f32>();
         let mut y = match self.valign {
             0 => c.top(),
-            _ if (wrap || rows > 1) && height > c.height() => c.top(),
+            _ if (wrap || parts.len() > 1) && height > c.height() => c.top(),
             1 => c.center().y - height / 2.0,
             _ => c.bottom() - height,
         };
-        let count = galleys.len();
-        let mut parts = Vec::with_capacity(count);
-        for (i, (galley, bold, align)) in galleys.into_iter().enumerate() {
-            let w = galley.size().x;
-            let x = [c.left(), c.center().x - w / 2.0, c.right() - w][align as usize];
-            let pos = egui::pos2(x, y) - galley.rect.min.to_vec2();
-            y += galley.size().y;
-            let ends = i + 1 < count;
-            let part = Part {
-                galley,
-                pos,
-                align,
-                ends,
-            };
-            parts.push((part, bold));
+        for (part, _) in &mut parts {
+            part.pos.y = y;
+            y += part.galley.size().y;
         }
         parts
+    }
+
+    /// `words` in the case they are drawn in.
+    fn cased(&self, mut words: Vec<(String, CharStyle)>) -> Vec<(String, CharStyle)> {
+        for (s, st) in &mut words {
+            *s = print::look::cased(s, self.type_of(st).2);
+        }
+        words
+    }
+
+    /// The family list, size and faces of words in style `st`.
+    fn type_of(&self, st: &CharStyle) -> (Option<String>, f32, u16) {
+        use fmp12::layouts::face;
+        let own = |id| print::look::family(&self.fonts, &self.font_faces, i64::from(id));
+        let family = (st.font.and_then(own)).or_else(|| self.family.clone());
+        let size = st.size.map_or(self.font_size, f32::from).max(4.0);
+        let faces = st.faces(
+            self.faces
+                | if self.bold { face::BOLD } else { 0 }
+                | if self.italic { face::ITALIC } else { 0 },
+        );
+        (family, size, faces)
+    }
+
+    /// The words of a paragraph, cut into the lines of a box `width` points
+    /// wide, where those of a plain text are ([`crate::display::broken`]).
+    fn broken(&self, words: &[(String, CharStyle)], width: f32) -> Vec<Vec<(String, CharStyle)>> {
+        let typed: Vec<_> = (words.iter())
+            .map(|(text, st)| {
+                let (family, size, faces) = self.type_of(st);
+                Words {
+                    text,
+                    family,
+                    size,
+                    faces,
+                }
+            })
+            .collect();
+        let mut lengths = crate::display::broken(&typed, width).into_iter();
+        let mut left = lengths.next().unwrap_or(0);
+        let mut lines = Vec::new();
+        let mut line = Vec::new();
+        for (s, st) in words {
+            let mut from = 0;
+            for (i, c) in s.char_indices() {
+                if c.is_control() && c != '\t' {
+                    continue;
+                }
+                if left == 0
+                    && let Some(next) = lengths.next()
+                {
+                    left = next;
+                    line.push((s[from..i].to_string(), *st));
+                    lines.push(std::mem::take(&mut line));
+                    from = i;
+                }
+                left = left.saturating_sub(1);
+            }
+            line.push((s[from..].to_string(), *st));
+        }
+        lines.push(line);
+        lines
     }
 
     /// `galley` with the lines FileMaker makes of it, where they are known:
@@ -695,31 +763,30 @@ impl Look {
         let mut bold = LayoutJob::default();
         let mut made = Vec::new();
         for (s, st) in pieces {
-            let f = st.faces(
-                self.faces
-                    | if self.bold { face::BOLD } else { 0 }
-                    | if self.italic { face::ITALIC } else { 0 },
-            );
+            let (family, size, f) = self.type_of(st);
             let on = |bit: u16| f & bit != 0;
-            let family = st
-                .font
-                .and_then(|id| print::look::family(&self.fonts, &self.font_faces, id as i64))
-                .or_else(|| self.family.clone());
-            let size = st.size.map_or(self.font_size, f32::from).max(4.0);
             let faces = (on(face::BOLD), on(face::ITALIC));
             let known = crate::display::line(family.as_deref(), faces.0, faces.1, f64::from(size));
             let pitch = known.map_or(size * LEADING as f32 * self.spacing, |l| {
                 self.apart(&l) as f32
             });
+            let script = on(face::SUPERSCRIPT) || on(face::SUBSCRIPT);
+            let words = Words {
+                text: s,
+                size: if script { size * 0.6 } else { size },
+                family,
+                faces: f,
+            };
+            let apart = words.apart();
             let (family, fake_bold, fake_italic) =
-                crate::fonts::family(family.as_deref(), faces.0, faces.1);
+                crate::fonts::family(words.family.as_deref(), faces.0, faces.1);
             let color = st.color.map_or(self.color, |[r, g, b, a]| {
                 Color32::from_rgba_unmultiplied(r, g, b, a)
             });
             let line = Stroke::new((size / 14.0).max(1.0), color);
-            let script = on(face::SUPERSCRIPT) || on(face::SUBSCRIPT);
             let mut fmt = egui::TextFormat {
-                font_id: egui::FontId::new(if script { size * 0.6 } else { size }, family),
+                font_id: egui::FontId::new(words.size, family),
+                extra_letter_spacing: apart,
                 color,
                 italics: fake_italic,
                 underline: if on(face::UNDERLINE | face::WORD_UNDERLINE | face::DOUBLE_UNDERLINE) {
@@ -749,27 +816,29 @@ impl Look {
             if on(face::SUPERSCRIPT) {
                 fmt.valign = egui::Align::Min;
             }
-            // Condense and Extend: CAL-11's CSS (∓2 px letter spacing).
-            if on(face::CONDENSE) {
-                fmt.extra_letter_spacing = -2.0;
-            } else if on(face::EXTEND) {
-                fmt.extra_letter_spacing = 2.0;
-            }
-            let s = print::look::cased(s, f);
             made.extend(known.map(|line| (s.chars().count(), line)));
-            job.append(&s, 0.0, fmt.clone());
+            job.append(s, 0.0, fmt.clone());
             if !fake_bold {
                 fmt.color = Color32::TRANSPARENT;
                 fmt.underline = Stroke::NONE;
                 fmt.strikethrough = Stroke::NONE;
                 fmt.background = Color32::TRANSPARENT;
             }
-            bold.append(&s, 0.0, fmt);
+            bold.append(s, 0.0, fmt);
         }
         job.wrap.max_width = f32::INFINITY;
         bold.wrap.max_width = f32::INFINITY;
         (job, bold, made)
     }
+}
+
+/// How wide the line `galley` is without its last spaces.
+fn words_width(galley: &egui::Galley) -> f32 {
+    let last = |r: &egui::epaint::text::PlacedRow| {
+        let words = r.glyphs.iter().rev().find(|g| g.chr != ' ');
+        words.map(|g| g.max_x())
+    };
+    galley.rows.first().and_then(last).unwrap_or(0.0)
 }
 
 /// The runs of a styled value with no case change.
@@ -1310,17 +1379,124 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(!texts.is_empty());
+        // (Each line is there twice, the second time without its bold word.)
+        assert!(texts.len() >= 2 * 4, "{} texts", texts.len());
         let inner = crate::display::text_box(&lk, 1, r);
         assert_eq!(inner, lk.content_rect(r));
+        let down = texts[0].0.pos.y - inner.top();
+        assert!(down.abs() < 0.6, "{down}");
         for (t, clip) in texts {
-            assert!(t.galley.rows.len() >= 4, "{} rows", t.galley.rows.len());
-            assert!(t.galley.rect.width() <= inner.width() + 0.5);
+            assert_eq!(t.galley.rows.len(), 1);
+            // (A line's last space may be past the side.)
+            assert!(words_width(&t.galley) <= inner.width() + 0.5);
             // (Bold without a bold face: a second copy 0.6 to the right.)
             assert!((t.pos.x + t.galley.rect.left() - inner.left()).abs() < 0.7);
-            let down = t.pos.y + t.galley.rect.top() - inner.top();
-            assert!(down.abs() < 0.6, "{down}");
             assert!(clip.right() <= inner.right() && clip.bottom() <= r.bottom() - 4.0);
+        }
+    }
+
+    /// The words of each line that `paint` draws, from the top, and where
+    /// they begin.
+    fn lines_of(paint: impl Fn(&egui::Painter)) -> Vec<(String, f32)> {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(Default::default(), |ui| paint(ui.painter()));
+        out.textures_delta.clear();
+        let mut lines = Vec::new();
+        for s in &out.shapes {
+            if let egui::Shape::Text(t) = &s.shape
+                && t.galley.job.sections.iter().any(|x| x.format.color.a() > 0)
+            {
+                let begins = |row: &egui::epaint::text::PlacedRow| t.pos.x + row.pos.x;
+                lines.extend((t.galley.rows.iter()).map(|row| (row.text(), begins(row))));
+            }
+        }
+        lines
+    }
+
+    /// A text with a word in another color has the lines of a plain one, left,
+    /// centred and right, and so has the label of a button: FileMaker Pro
+    /// 26.0.1 breaks a line after a hyphen even if a space is before it.
+    #[test]
+    fn styled_lines_are_those_of_a_plain_text() {
+        let text = "Rose and tulip-bulbs, half-price: 2-for-1 (until May) \
+                    or 12.50 each, daisy/iris/poppy and so on";
+        let mut value = engine::Styled::plain(text);
+        let mut red = fmstore::styled::CharStyle::plain(12, [200, 0, 0, 255]);
+        red.set_mask(fmstore::styled::mask::COLOR);
+        let mut plain = fmstore::styled::CharStyle::plain(12, [0, 0, 0, 255]);
+        plain.set_mask(0);
+        value.chars = vec![(0, plain), (11, red), (18, plain)];
+        let field = fmp12::layouts::LayoutObject {
+            kind: fmp12::layouts::kind::FIELD,
+            ..Default::default()
+        };
+        let mut after_hyphens = 0;
+        for width in [64.0, 90.0, 97.0, 120.0, 166.0, 240.0] {
+            for align in 0..3 {
+                let lk = Look {
+                    valign: 0,
+                    align,
+                    ..Look::default()
+                };
+                let r = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(width, 400.0));
+                let want = lines_of(|p| crate::display::draw(p, &field, &lk, r, Some(text), false));
+                after_hyphens += want.iter().filter(|l| l.0.ends_with('-')).count();
+                for (name, drawn) in [
+                    ("value", lines_of(|p| lk.paint_value(p, r, &value))),
+                    ("label", lines_of(|p| lk.paint_label(p, r, text))),
+                ] {
+                    // (A plain line is drawn without its last spaces.)
+                    let words = |l: &[(String, f32)]| -> Vec<_> {
+                        l.iter().map(|l| l.0.trim_end().to_string()).collect()
+                    };
+                    assert_eq!(words(&drawn), words(&want), "{name}, {width} wide");
+                    for (a, b) in drawn.iter().zip(&want) {
+                        assert!(
+                            (a.1 - b.1).abs() <= 1.0,
+                            "{name}, {width} wide: {a:?} {b:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(after_hyphens > 0);
+    }
+
+    /// Condensed and extended words of a styled text are 90 % and 110 % as
+    /// wide as others, as in a text that has one style.
+    #[test]
+    fn styled_words_are_condensed_and_extended() {
+        use fmstore::styled::{CharStyle as Stored, mask};
+        let text = "Spring flowers and summer fruit";
+        let wide = |attr: Option<fmstore::styled::Attr>| {
+            let mut value = engine::Styled::plain(text);
+            let mut style = Stored::plain(24, [0, 0, 0, 255]);
+            style.set_mask(mask::SIZE);
+            if let Some(attr) = attr {
+                style.set_attr(attr, true);
+            }
+            value.chars = vec![(0, style)];
+            let lk = Look::default();
+            let r = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(900.0, 40.0));
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                lk.paint_value(ui.painter(), r, &value);
+            });
+            out.textures_delta.clear();
+            let width = |s: &egui::epaint::ClippedShape| match &s.shape {
+                egui::Shape::Text(t) => Some(words_width(&t.galley)),
+                _ => None,
+            };
+            out.shapes.iter().find_map(width).unwrap()
+        };
+        let own = wide(None);
+        for (attr, part) in [
+            (fmstore::styled::attr::CONDENSE, 0.9),
+            (fmstore::styled::attr::EXTEND, 1.1),
+        ] {
+            let drawn = wide(Some(attr));
+            // (Letters stand on whole pixels, and the last has no space.)
+            assert!((drawn - part * own).abs() < 3.0, "{drawn}, {own}");
         }
     }
 

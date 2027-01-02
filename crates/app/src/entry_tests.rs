@@ -3414,12 +3414,16 @@ fn a_popover_buttons_label_wraps() {
     }];
     l.tab_order.clear();
     let h = run(app);
-    let rows = |c: &egui::epaint::ClippedShape| match &c.shape {
-        egui::Shape::Text(t) if t.galley.text() == text => Some(t.galley.rows.len()),
+    // (Each line is a text of its own.)
+    let line = |c: &egui::epaint::ClippedShape| match &c.shape {
+        egui::Shape::Text(t) if t.galley.text().len() > 1 && text.contains(t.galley.text()) => {
+            Some(t.pos.y.round())
+        }
         _ => None,
     };
-    let rows = h.output().shapes.iter().find_map(rows).unwrap();
-    assert!(rows > 1, "{rows}");
+    let mut lines: Vec<_> = h.output().shapes.iter().filter_map(line).collect();
+    lines.dedup();
+    assert!(lines.len() > 1 && lines.is_sorted(), "{lines:?}");
 }
 
 /// An open popover is drawn in one piece beside its button, also where its
