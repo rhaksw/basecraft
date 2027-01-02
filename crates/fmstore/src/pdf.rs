@@ -145,11 +145,10 @@ pub fn line<'a>(texts: impl IntoIterator<Item = (&'a [u8], f64)>) -> Option<Line
     }
     // 🔸 Linux, where there is no FileMaker to compare with.
     cfg!(target_os = "macos").then(|| {
-        hhea_line(texts.into_iter().filter_map(|(file, size)| {
-            let t = TrueType::parse(file)?;
-            let em = |v: i16| f64::from(v) / f64::from(t.units);
-            Some(([em(t.ascent), -em(t.descent), em(t.line_gap)], size))
-        }))
+        hhea_line(
+            (texts.into_iter())
+                .filter_map(|(file, size)| Some((hhea(&TrueType::parse(file)?), size))),
+        )
     })
 }
 
@@ -172,9 +171,15 @@ fn windows_line(t: &TrueType, size: f64) -> Line {
     }
 }
 
+/// The ascent, descent and line gap of `t`'s `hhea` table, per point of size.
+fn hhea(t: &TrueType) -> [f64; 3] {
+    let em = |v: i16| f64::from(v) / f64::from(t.units);
+    [em(t.ascent), -em(t.descent), em(t.line_gap)]
+}
+
 /// FileMaker's rule on macOS, from Preview of FileMaker Pro 26.0.1: the
-/// ascent, descent and line gap of the font's `hhea` table (here per point
-/// of size) times the size, each rounded to the nearest point.
+/// ascent, descent and line gap of [`hhea`] times the size, each rounded to
+/// the nearest point.
 fn hhea_line(texts: impl Iterator<Item = ([f64; 3], f64)>) -> Line {
     let lines = texts.map(|([ascent, descent, gap], size)| Line {
         ascent: (ascent * size).round(),
@@ -1582,6 +1587,11 @@ pub fn wrap_runs_split(
     lines
 }
 
+/// Whether the lines under and through a text and the color behind it are
+/// drawn as FileMaker Pro 26.0.1 draws them in its PDFs on macOS. Elsewhere
+/// they are where it puts them on Windows (F15, at 12 pt).
+const MAC: bool = cfg!(target_os = "macos");
+
 /// §2.8.4–2.8.5: one `q q BT … ET Q Q` per run piece of each line.
 fn block(o: &mut Out, b: &TextBlock, fonts: &mut [FontUse], vis: &Range<f64>) {
     let width = b.bounds.right - b.bounds.left;
@@ -1613,13 +1623,16 @@ fn block(o: &mut Out, b: &TextBlock, fonts: &mut [FontUse], vis: &Range<f64>) {
             continue;
         }
         // Pieces: consecutive characters of one run, a tab on its own, and
-        // where each ends.
+        // where each ends. On macOS, a word underline has a line for each word.
+        let word_ends = |i: usize, s: &str, c: char| {
+            MAC && b.runs[i].face & FACE_WORD_UNDERLINE != 0 && s.ends_with(' ') && c != ' '
+        };
         let mut pieces: Vec<(usize, String, f64)> = vec![];
         let mut full = 0.0;
         for &(i, c) in line {
             full = line_end(full, c, advance(fonts, &b.runs[i], c));
             match pieces.last_mut() {
-                Some((j, s, end)) if *j == i && c != '\t' && s != "\t" => {
+                Some((j, s, end)) if *j == i && c != '\t' && s != "\t" && !word_ends(i, s, c) => {
                     s.push(c);
                     *end = full;
                 }
@@ -1640,17 +1653,24 @@ fn block(o: &mut Out, b: &TextBlock, fonts: &mut [FontUse], vis: &Range<f64>) {
             Align::Right => width - (full - trail),
             Align::Center => (width - (full - trail)) / 2.0,
         };
+        let whole = hhea_line(pieces.iter().filter_map(|(i, ..)| {
+            let r = &b.runs[*i];
+            Some((hhea(&fonts.get(r.font)?.tt), r.size))
+        }));
+        // On macOS, the spaces at a line's end have no line and no color.
+        let marked = if MAC { full - trail } else { full };
         let mut from = 0.0;
         for (i, s, end) in &pieces {
             let r = &b.runs[*i];
             let word = wid(fonts, *i, s.trim_end_matches(' '));
             // A tab shows its highlight, but no line.
             if s != "\t" {
-                run(o, r, s, left + from, base, end - from, word, fonts);
+                let wide = end.min(marked) - from;
+                run(o, r, s, left + from, base, wide, word, &whole, fonts);
             } else if let Some(f) = fonts.get(r.font)
                 && r.face & FACE_HIGHLIGHT != 0
             {
-                let gap = highlight(r, f, left + from, base, end - from);
+                let gap = highlight(r, f, &whole, left + from, base, end - from);
                 let _ = write!(o.s, "q\r\n{gap}Q\r\n");
             }
             from = *end;
@@ -1658,23 +1678,33 @@ fn block(o: &mut Out, b: &TextBlock, fonts: &mut [FontUse], vis: &Range<f64>) {
     }
 }
 
-/// The highlight of run `r`, drawn with `f`, `w` wide from `x` on.
-/// 🔸 Its height: the font's ascent to descent.
-fn highlight(r: &Run, f: &FontUse, x: f64, base: f64, w: f64) -> String {
+/// The highlight of run `r`, drawn with `f`, `w` wide from `x` on. On macOS
+/// it is as high as its `line`, in whole points.
+/// 🔸 Elsewhere its height is the font's ascent to descent.
+fn highlight(r: &Run, f: &FontUse, line: &Line, x: f64, base: f64, w: f64) -> String {
     let high = |part: i16| f64::from(part) * r.size / f64::from(f.tt.units);
-    let (top, bottom) = (base - high(f.tt.ascent), base - high(f.tt.descent));
+    let (left, right) = if MAC {
+        (x.round(), (x + w).round())
+    } else {
+        (x, x + w)
+    };
+    let (top, bottom) = if MAC {
+        (base - line.ascent, base + line.descent + line.gap)
+    } else {
+        (base - high(f.tt.ascent), base - high(f.tt.descent))
+    };
     format!(
         "{}{} m\r\n{} l\r\n{} l\r\n{} l\r\nh\r\nf\r\n",
         rgb(&r.highlight),
-        pt(x, top),
-        pt(x + w, top),
-        pt(x + w, bottom),
-        pt(x, bottom)
+        pt(left, top),
+        pt(right, top),
+        pt(right, bottom),
+        pt(left, bottom)
     )
 }
 
-/// One run piece at `x` on baseline `base`, `pw` wide (`word` without
-/// its trailing spaces), with its highlight before and lines after.
+/// One run piece of `line` at `x` on baseline `base`, with its highlight
+/// before and lines after, both `pw` wide (`word` without trailing spaces).
 #[allow(clippy::too_many_arguments)]
 fn run(
     o: &mut Out,
@@ -1684,6 +1714,7 @@ fn run(
     base: f64,
     pw: f64,
     word: f64,
+    line: &Line,
     fonts: &mut [FontUse],
 ) {
     let Some(f) = fonts.get_mut(r.font) else {
@@ -1708,9 +1739,10 @@ fn run(
     }
     let n = o.font(r.font);
     o.s += "q\r\nq\r\n";
-    if r.face & FACE_HIGHLIGHT != 0 {
-        o.s += &highlight(r, f, x, base, pw);
+    if r.face & FACE_HIGHLIGHT != 0 && pw > 0.0 {
+        o.s += &highlight(r, f, line, x, base, pw);
     }
+    let own = hhea_line([(hhea(&f.tt), size)].into_iter());
     let _ = write!(
         o.s,
         "BT\r\n{}{} Tz\r\n1 0 0 -1 {} Tm\r\n/FN{n} {} Tf\r\n<{gids}> Tj\r\nET\r\n",
@@ -1719,27 +1751,38 @@ fn run(
         pt(x, y),
         num(size)
     );
-    let mut line = |dy: f64, len: f64| {
-        let _ = write!(
-            o.s,
-            "1 w\r\n{} m\r\n{} l\r\nS\r\n",
-            pt(x, y + dy),
-            pt(x + len, y + dy)
-        );
+    let mut line = |y: f64, thick: f64, len: f64| {
+        if len > 0.0 {
+            let _ = write!(
+                o.s,
+                "{} w\r\n{} m\r\n{} l\r\nS\r\n",
+                num(thick),
+                pt(x, y),
+                pt(x + len, y)
+            );
+        }
     };
+    // On macOS, a raised text has its line where the text beside it has.
+    let under = if MAC { y.max(base) + 2.0 } else { y + 1.0 };
     if r.face & FACE_UNDERLINE != 0 {
-        line(1.0, pw);
+        line(under, 1.0, pw);
     }
     if r.face & FACE_WORD_UNDERLINE != 0 {
-        line(1.0, word);
+        line(under, 1.0, word);
     }
     if r.face & FACE_DOUBLE_UNDERLINE != 0 {
-        line(1.0, pw);
-        line(3.0, pw);
+        line(under, 1.0, pw);
+        line(under + 2.0, 1.0, pw);
     }
     if r.face & FACE_STRIKE != 0 {
-        // 🔸 5 pt above the baseline at 12 pt, scaled with the size.
-        line(-5.0 * r.size / 12.0, pw);
+        let (up, thick) = if MAC {
+            let thick = (size / 12.0).floor().max(1.0);
+            (own.ascent / 2.0 - thick, thick)
+        } else {
+            // 🔸 5 pt above the baseline at 12 pt, scaled with the size.
+            (5.0 * r.size / 12.0, 1.0)
+        };
+        line(y - up, thick, pw);
     }
     o.s += "Q\r\nQ\r\n";
 }
