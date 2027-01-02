@@ -3,8 +3,9 @@
 //!
 //! A key is the primary weights ([`fmcollate::sort_key`]), then the
 //! accent bytes ([`fmcollate::sort_accents`], backwards in French):
-//! sorting compares both (`e` < `é` < `f`, case ignored), equality only
-//! the primary weights (case and accents ignored).
+//! equality compares only the primary weights (case and accents ignored).
+//! Sorting compares the keys of sorted records ([`fmcollate::order_key`]: `e`
+//! < `é` < `f`, case ignored).
 
 use fmcollate::Language;
 

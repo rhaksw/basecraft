@@ -15,6 +15,8 @@
 //!   and the *Par défaut* suffix (§2.4).
 //! - [`sort_key`]: the same plus the `SortValues` contractions (§2.7);
 //!   [`sort_accents`] breaks its ties (French backwards).
+//! - [`stored_key`]: the key FileMaker stores of a sorted record list, where
+//!   it is known; [`order_key`]: the key a sort compares.
 //! - 🔸 Other characters above U+FFFF are not covered (§5): every
 //!   weighted language gives [`Uncovered`]; *Unicode* encodes them as
 //!   UTF-16.
@@ -700,7 +702,7 @@ pub fn sort_accents(lang: Language, text: &str) -> Vec<u8> {
 /// weight.
 fn stored_accent(lang: Language, c: char) -> &'static [u8] {
     use Language::*;
-    let own = |u| lang.tailoring().is_some_and(|t| t.contains_key(&u));
+    let own = |u| lang != Catalan && lang.tailoring().is_some_and(|t| t.contains_key(&u));
     if !u16::try_from(u32::from(c)).is_ok_and(own) && (lang, c) != (Turkish, 'İ') {
         return secondary(c);
     }
@@ -716,35 +718,67 @@ fn stored_accent(lang: Language, c: char) -> &'static [u8] {
     }
 }
 
+/// What stands for the weights of a character above U+FFFF that [`weights`]
+/// does not know. FileMaker gives an ideograph its surrogates, the first one
+/// lowered, a musical sign nothing, and a character it does not know its
+/// plane and its place there. 🔸 It knows more than these tables do: the
+/// letters of old scripts.
+fn rare(c: char) -> Vec<u8> {
+    let c = u32::from(c);
+    let (first, second) = match c {
+        0x1D000..=0x1D35F => return Vec::new(),
+        0x20000..=0x2B81F => (0xC180 + ((c - 0x20000) >> 10), 0xDC00 + (c & 0x3FF)),
+        _ => (0xFFE0 + (c >> 16), c & 0xFFFF),
+    };
+    let mut w = (first << 16 | second).to_be_bytes().to_vec();
+    w.truncate(if second == 0 { 2 } else { 4 });
+    w
+}
+
 /// The key of `text` in the order FileMaker stores of a sorted record list
-/// (FORMAT.md §13): `01`, the weights with a double letter as one (`ch` is
-/// the weight after `h`'s), `0000` and, in every language, the accents, those
-/// of *French* backwards. Cut at 201 bytes. `None` in the languages and for
-/// the characters whose keys are not known to be those.
+/// (FORMAT.md §13). `None` in the languages and for the characters whose
+/// keys are not known to be those.
 pub fn stored_key(lang: Language, text: &str) -> Option<Vec<u8>> {
+    let (key, known) = list_key(lang, text);
+    known.then_some(key)
+}
+
+/// The key a sort compares: the [`stored_key`] of `text` where that is known.
+/// 🔸 Elsewhere what comes nearest, so that all texts of a language compare
+/// in one way.
+pub fn order_key(lang: Language, text: &str) -> Vec<u8> {
+    list_key(lang, text).0
+}
+
+/// `01`, the weights with a double letter as one (`ch` is the weight after
+/// `h`'s), `0000` and, in every language, the accents, those of *French*
+/// backwards. Cut at 201 bytes. With whether FileMaker's key is known to be
+/// the same.
+fn list_key(lang: Language, text: &str) -> (Vec<u8>, bool) {
     use Language::*;
     const MAX: usize = 201;
     let mut out = vec![PREFIX];
-    match lang {
+    let mut known = match lang {
         Unicode => {
             out.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
             out.truncate(MAX);
-            return Some(out);
+            return (out, true);
         }
         Catalog | Croatian | GreekMixed | Hungarian | Japanese | Korean | Persian | Thai
-        | Vietnamese => return None,
-        _ => {}
-    }
+        | Vietnamese => false,
+        _ => true,
+    };
     let chars = compose(text);
     let mut accents = Vec::new();
     let mut i = 0;
     while let Some(&c) = chars.get(i) {
         let before = i.checked_sub(1).and_then(|b| chars.get(b));
+        let rest = chars.get(i..).unwrap_or_default();
         i += 1;
-        if let Some((n, mut w)) = contraction(lang, chars.get(i - 1..)?, true) {
+        if let Some((n, mut w)) = contraction(lang, rest, true) {
             if w.ends_with(&AFTER_ALL) {
                 w.truncate(w.len() - AFTER_ALL.len());
-                *w.last_mut()? += 1;
+                w.last_mut().into_iter().for_each(|b| *b += 1);
                 accents.push(PREFIX);
             } else {
                 accents.extend([1, 3]);
@@ -753,13 +787,35 @@ pub fn stored_key(lang: Language, text: &str) -> Option<Vec<u8>> {
             i += n - 1;
             continue;
         }
-        let w = match (lang, c) {
-            (_, '\r') => Cow::Borrowed(&[2, 5][..]),
-            (Catalan, 'Ŀ' | 'ŀ') => return None,
-            _ if is_separator(c) => return None,
-            _ => weights(lang, c).ok()?.unwrap_or_default(),
+        // Catalan's `l·l`, its point in `ŀ` or a character: `ll`, the first
+        // `l` with an accent of its own.
+        let point = match rest {
+            _ if lang != Catalan => None,
+            ['L' | 'l', '·', 'L' | 'l', ..] => Some(1),
+            ['Ŀ' | 'ŀ', 'L' | 'l', ..] => Some(0),
+            _ => None,
         };
-        let accent = stored_accent(lang, c);
+        i += point.unwrap_or(0);
+        // Tiles and cards: FileMaker knows some of them.
+        known &= !matches!(c, '\u{1f000}'..='\u{1f0ff}');
+        let w = match (lang, c) {
+            (_, '\n') => Cow::Borrowed(&[2, 2][..]),
+            (_, '\r') => Cow::Borrowed(&[2, 5][..]),
+            (_, '\u{2028}') => Cow::Borrowed(&[2, 8][..]),
+            (_, '\u{2029}') => Cow::Borrowed(&[2, 9][..]),
+            (Catalan, 'Ŀ' | 'ŀ') => Cow::Borrowed(&[0x13, 0x30][..]),
+            _ => match weights(lang, c) {
+                Ok(w) => w.unwrap_or_default(),
+                Err(_) => {
+                    known = false;
+                    Cow::Owned(rare(c))
+                }
+            },
+        };
+        let accent = match point {
+            Some(_) => &[2],
+            None => stored_accent(lang, c),
+        };
         out.extend_from_slice(&w);
         accents.extend_from_slice(accent);
         if accent.is_empty() {
@@ -782,5 +838,5 @@ pub fn stored_key(lang: Language, text: &str) -> Option<Vec<u8>> {
     if out.iter().skip(plain).all(|b| *b == PREFIX) {
         out.truncate(plain);
     }
-    Some(out)
+    (out, known)
 }

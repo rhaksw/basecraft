@@ -229,6 +229,8 @@ fn sorted_lists() {
         ),
         (Default, "l'eau", "01 1330 02EE 126B 120F 1453 0000"),
         (Default, "é\ra", "01 126B 0205 120F 0000 01130101"),
+        (Default, "a\r\nb", "01 120F 0205 0202 1225 0000"),
+        (Default, "a\u{2028}\u{2029}", "01 120F 0208 0209 0000"),
         (
             Default,
             "😀 smile",
@@ -262,9 +264,12 @@ fn sorted_lists() {
         (Latvian, "gyár", "01 12B0 1304 120F 13DA 0000 0102011301"),
         (Lithuanian, "čaj", "01 124F 124F 120F 1305 0000 02020101"),
         (Turkish, "İzmir", "01 12EC 14AD 135F 12EC 13DA 0000"),
+        (Catalan, "ŀe", "01 1330 126B 0000 013A01"),
         // Two letters that sort as one.
         (Danish, "aae", "01 14B0 126B 0000 010301"),
         (Czech, "Che", "01 12D4 126B 0000"),
+        (Catalan, "l·l", "01 1330 1330 0000 0201"),
+        (Catalan, "ĿL", "01 1330 1330 0000 0201"),
         (SpanishTraditional, "llama", "01 1331 120F 135F 120F 0000"),
         (SpanishTraditional, "Che", "01 123D 12D3 126B 0000"),
         (Unicode, "rosé", "01 0072 006F 0073 00E9"),
@@ -289,12 +294,7 @@ fn sorted_lists() {
         assert_eq!(end(l, (102, "")), (201, 201));
     }
     // Not known: some languages' keys, some characters'.
-    for (l, s) in [
-        (Hungarian, "a"),
-        (Catalan, "ŀ"),
-        (Default, "𠀀"),
-        (Default, "a\u{2028}"),
-    ] {
+    for (l, s) in [(Hungarian, "a"), (Default, "𠀀"), (Default, "🀀")] {
         assert_eq!(stored_key(l, s), None, "{l:?} {s}");
     }
 }
