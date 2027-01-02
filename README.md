@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="#progress-to-10"><img alt="Progress to 1.0" src="https://img.shields.io/badge/progress%20to%201.0-85%25-orange?style=flat-square"></a>
+  <a href="#progress-to-10"><img alt="Progress to 1.0" src="https://img.shields.io/badge/progress%20to%201.0-86%25-orange?style=flat-square"></a>
   <a href="https://github.com/ripleyXLR8/basecraft/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ripleyXLR8/basecraft?style=flat-square&color=8a5cc2"></a>
   <a href="https://github.com/ripleyXLR8/basecraft/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/ripleyXLR8/basecraft/ci.yml?branch=main&style=flat-square&label=checks"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-7040aa?style=flat-square"></a>
