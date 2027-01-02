@@ -159,6 +159,8 @@ pub struct Window {
     /// the set again once the script is done, and the state stays 1 (§2.8,
     /// M03).
     pub sort_kept: bool,
+    /// The sort a script made puts empty values last.
+    pub sort_blank_last: bool,
     /// What the found set is sorted by, in order (GetSummary needs its
     /// break field among them); empty when unsorted.
     pub sort: Vec<SortedBy>,
@@ -244,6 +246,8 @@ pub struct FoundState {
     pub sort_stale: bool,
     /// [`Window::sort_kept`].
     pub sort_kept: bool,
+    /// [`Window::sort_blank_last`].
+    pub sort_blank_last: bool,
     pub sort: Vec<SortedBy>,
     /// [`Window::sorted_now`].
     pub sorted_now: bool,
@@ -379,6 +383,7 @@ impl Window {
             sorted: self.sorted,
             sort_stale: self.sort_stale,
             sort_kept: self.sort_kept,
+            sort_blank_last: self.sort_blank_last,
             sort: self.sort.clone(),
             sorted_now: self.sorted_now,
         }
@@ -421,6 +426,7 @@ impl Window {
         self.sorted = s.sorted;
         self.sort_stale = s.sort_stale;
         self.sort_kept = s.sort_kept;
+        self.sort_blank_last = s.sort_blank_last;
         self.sort = s.sort;
         self.sorted_now = s.sorted_now;
     }
@@ -562,6 +568,7 @@ impl Default for Window {
             sorted: false,
             sort_stale: false,
             sort_kept: false,
+            sort_blank_last: false,
             sort: Vec::new(),
             sorted_now: false,
             requests: Vec::new(),
@@ -3302,16 +3309,20 @@ impl Engine {
         Some(Flow::Suspend(Suspend::Dialog(d), Pending::Confirm))
     }
 
-    /// Sorts the window's found set by `keys`, as a script step does.
-    fn sort_found(host: &mut dyn Host, keys: &[SortKey]) {
+    /// Sorts the window's found set by `keys`, as a script step does, with the
+    /// `options` of a stored order (FND-04 v1.6 §2.9): 1 = not kept sorted,
+    /// 2 = empty values last.
+    fn sort_found(host: &mut dyn Host, keys: &[SortKey], options: u16) {
+        let blank_last = options & 2 != 0;
         let (_, to, _) = Self::context(host);
         let mut found = host.window().found.clone();
-        engine::sort_stored(host.db(), to, &mut found, keys, false);
+        engine::sort_stored(host.db(), to, &mut found, keys, blank_last);
         let w = host.window();
         w.reorder(found);
         w.sorted = true;
         w.sort_stale = false;
-        w.sort_kept = false;
+        w.sort_kept = options & 1 == 0;
+        w.sort_blank_last = blank_last;
         w.sorted_now = true;
         w.sort = SortedBy::all(to, keys);
     }
@@ -4927,7 +4938,9 @@ impl Engine {
                 let keys = if *restore { &keys[..] } else { &[] };
                 may_sort(host.db(), keys.iter().map(|k| k.at()))?;
                 if !keys.is_empty() {
-                    Self::sort_found(host, keys);
+                    let o = s.raw_params.get(&[], 10);
+                    let o = o.as_ref().and_then(|o| o.first_chunk().copied());
+                    Self::sort_found(host, keys, o.map_or(0, u16::from_be_bytes));
                 }
                 // With dialog: the Sort Records dialog, on the stored order.
                 if *dialog {

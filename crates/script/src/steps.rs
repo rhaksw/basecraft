@@ -1147,7 +1147,7 @@ impl Engine {
                 } else {
                     SortOrder::Ascending
                 };
-                Self::sort_found(host, &[(f, o).into()]);
+                Self::sort_found(host, &[(f, o).into()], 1); // 🔸 not kept
                 Ok(Flow::Next)
             })(),
             // Transactions (REC-07): the records as they were at Open

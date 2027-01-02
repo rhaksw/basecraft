@@ -1739,7 +1739,7 @@ fn revert_follows_its_record_past_a_deletion() {
 /// A script sorts one table, then goes to another's layout: the first
 /// table's kept sort ends, the other's stays.
 #[test]
-fn a_scripts_sort_ends_the_kept_one_of_its_table() {
+fn a_scripts_sort_replaces_the_kept_one_of_its_table() {
     use fmp12::scripts::{FieldRef, LayoutDest, Script, SortOrder, Step, StepParams, id};
     let mut app = bills(3, 2, 1);
     let d = app.doc.as_mut().unwrap();
@@ -1790,7 +1790,9 @@ fn a_scripts_sort_ends_the_kept_one_of_its_table() {
         .insert(a.on(l.base_table), vec![(item, Order::Ascending).into()]);
     a.start_run(move |e, x| e.start(x, 1, None));
     assert_eq!(a.table(), Some(l.base_table));
-    assert!(!a.kept_sorts.contains_key(&a.on(b.base_table)));
+    // FND-04 S109: the script's order is the kept one now.
+    let now = &a.kept_sorts[&a.on(b.base_table)];
+    assert!(now.keep && now.is(&by));
     assert!(a.kept_sorts.contains_key(&a.on(l.base_table)));
     assert_eq!(a.last_sort[&a.on(b.base_table)], by);
     // The next run knows the other table's sort.

@@ -815,7 +815,7 @@ fn layout_number_from_text() {
 #[test]
 fn a_changed_sort_key_leaves_the_set_partly_sorted() {
     let mut h = TestHost::new(PEOPLE);
-    let sort = step(
+    let mut sort = step(
         id::SORT,
         StepParams::Sort {
             dialog: false,
@@ -823,6 +823,8 @@ fn a_changed_sort_key_leaves_the_set_partly_sorted() {
             keys: vec![(field(NAME), SortOrder::Ascending).into()],
         },
     );
+    // Not kept in order.
+    sort.raw_params.kv.insert((vec![], 10), vec![0, 1, 0, 1]);
     let state = |h: &TestHost, n: &str| var_c(h, n, "Get ( SortState )");
     let steps = vec![
         set_field(NAME, "\"Zed\""),
@@ -968,7 +970,7 @@ fn an_edit_of_the_match_field_ends_a_related_sort() {
             field: name,
             repetition: 1,
         };
-        let sort = step(
+        let mut sort = step(
             id::SORT,
             StepParams::Sort {
                 dialog: false,
@@ -976,6 +978,8 @@ fn an_edit_of_the_match_field_ends_a_related_sort() {
                 keys: vec![(of, SortOrder::Ascending).into()],
             },
         );
+        // Not kept in order.
+        sort.raw_params.kv.insert((vec![], 10), vec![0, 1, 0, 1]);
         let steps = vec![
             sort,
             set(ito, f, "2"),

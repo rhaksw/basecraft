@@ -1931,7 +1931,7 @@ impl App {
                 sort_stale: self.stale_sorts.contains(&o),
                 sort_kept: self.kept_sort(o).is_some(),
                 sort: self.sort_of(o).to_vec(),
-                sorted_now: false,
+                ..Default::default()
             };
             w.saved.insert(o.0, std::sync::Arc::new(set));
         }
@@ -1951,7 +1951,8 @@ impl App {
         let saved = window.saved.into_iter();
         let saved = saved.map(|(to, s)| (Occ(to), std::sync::Arc::unwrap_or_clone(s)));
         for (o, s) in saved.chain([(here, shown)]) {
-            self.take_sort(o, s.sorted.then_some(s.sort), s.sorted_now);
+            let by = (s.sort_blank_last, s.sort_kept);
+            self.take_sort(o, s.sorted.then_some(s.sort), s.sorted_now.then_some(by));
             self.found.insert(o, s.found.into_inner());
             self.current.insert(o, s.current);
             self.sorted.insert(o, s.sorted);
@@ -1967,10 +1968,17 @@ impl App {
 
     /// LAY-12 §2.4: the script's sort of occurrence `o` (none when unsorted)
     /// is the found set's (sub-summaries in List view and Preview). `now`:
-    /// a script made it, so the order is not the one the user kept.
-    fn take_sort(&mut self, o: Occ, sort: Option<Vec<SortedBy>>, now: bool) {
-        if now {
-            self.kept_sorts.remove(&o);
+    /// a script made it, with empty values last, and kept in order (FND-04
+    /// S109), or not.
+    fn take_sort(&mut self, o: Occ, sort: Option<Vec<SortedBy>>, now: Option<(bool, bool)>) {
+        if let Some((blank_last, keep)) = now {
+            let keys = sort.iter().flatten().map(|k| k.key).collect();
+            let kept = browse::Kept {
+                keys,
+                blank_last,
+                keep,
+            };
+            self.kept_sorts.insert(o, kept);
         }
         self.last_sort.insert(o, sort.unwrap_or_default());
     }

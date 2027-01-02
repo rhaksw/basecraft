@@ -827,6 +827,30 @@ fn find_mode_requests_from_set_field() {
     assert_eq!(h.names(), ["Ann", "Bob", "Dee"]);
 }
 
+/// FND-04 v1.6 §2.9 (V1301 to V1304), S109: a stored order's two boxes.
+#[test]
+fn a_sort_step_follows_its_two_boxes() {
+    for (options, blank_last, kept) in [(0, false, true), (1, false, false), (3, true, false)] {
+        let mut sort = step(
+            id::SORT,
+            StepParams::Sort {
+                dialog: false,
+                restore: true,
+                keys: vec![(field(CITY), SortOrder::Ascending).into()],
+            },
+        );
+        sort.raw_params
+            .kv
+            .insert((vec![], 10), vec![0, options, 0, 1]);
+        let mut h = TestHost::new(PEOPLE);
+        h.db.set_values(T, 1, &[(CITY, String::new())]);
+        assert_eq!(Engine::new(vec![]).run_step(&mut h, &sort).last_error, 0);
+        assert_eq!((h.win.sort_blank_last, h.win.sort_kept), (blank_last, kept));
+        let at = h.win.found.iter().position(|r| *r == 1).unwrap();
+        assert_eq!(at, if blank_last { h.win.found.len() - 1 } else { 0 });
+    }
+}
+
 #[test]
 fn sort_omit_and_show_all() {
     let sort = |keys: Vec<(u32, SortOrder)>| {

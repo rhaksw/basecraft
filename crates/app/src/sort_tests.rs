@@ -142,6 +142,9 @@ fn a_sub_summary_by_a_related_field_shows_its_groups() {
     assert_eq!(rows(&mut h), "r3 r2 r1 r0", "the own field");
     script_sort(&mut h, c, name, up, false);
     assert_eq!(rows(&mut h), grouped, "a script's");
+    // FND-04 S109: kept in order, as the dialog then says.
+    let app = h.state();
+    assert!(app.kept_sort(app.occ().unwrap()).is_some());
     h.state_mut().mode = Some(Mode::Preview);
     assert_eq!(rows(&mut h), grouped, "Preview");
     h.state_mut().mode = Some(Mode::Browse);
