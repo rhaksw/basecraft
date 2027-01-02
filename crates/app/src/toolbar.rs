@@ -1649,7 +1649,7 @@ impl App {
             });
             crate::fonts::note(ui.ctx(), r.id, "Segoe UI", 11.0);
             if r.on_hover_text(tx(label)).clicked() {
-                self.set_view(v);
+                self.choose_view(v);
             }
         }
         if self.bar.below {

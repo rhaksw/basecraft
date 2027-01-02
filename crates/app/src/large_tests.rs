@@ -1755,6 +1755,63 @@ fn layout_mode_keeps_table_views_columns() {
     assert!(columns(&h) == now && own_order(&h, l));
 }
 
+/// The view chosen in the toolbar is the layout's in the file, in Find mode
+/// too, and Layout mode's undo keeps it. What a script sets is not, nor is a
+/// view chosen while it shows already.
+#[test]
+fn the_file_keeps_the_view_chosen() {
+    let (bytes, i, l) = tabled();
+    let kept = |h: &Harness<'_, App>| {
+        let file = fmp12::File::from_bytes(saved(h)).unwrap();
+        let all = fmp12::layouts::layouts(&file).unwrap();
+        all.iter().find(|x| x.id == l).unwrap().default_view()
+    };
+    // (As a script sets it.)
+    let mut h = opened_on(bytes, l);
+    let was = saved(&h);
+    button(&mut h, "Table View");
+    assert!(!h.state().dirty && saved(&h) == was);
+    button(&mut h, "List View");
+    assert!(h.state().dirty);
+    assert_eq!(kept(&h), 1);
+    let mut app = App::default();
+    app.open("Big".into(), saved(&h));
+    let all = &app.doc.as_ref().unwrap().layouts;
+    app.layout = all.iter().position(|x| x.id == l).unwrap();
+    let mut again = harness_for(app);
+    again.run_steps(2);
+    assert_eq!(again.state().view, View::List);
+    h.state_mut().enter_find();
+    h.run_steps(2);
+    button(&mut h, "Table View");
+    assert_eq!(kept(&h), 2);
+    button(&mut h, "Cancel Find");
+    in_layout_mode(&mut h, i.name, |ds| ds.add_part(part::FOOTER, None));
+    button(&mut h, "Form View");
+    in_layout_mode(&mut h, i.name, |ds| ds.undo());
+    assert_eq!(kept(&h), 0);
+}
+
+/// Nothing changes in a read-only file, nor for an account that may not
+/// change layouts.
+#[test]
+fn views_the_file_does_not_keep() {
+    let (bytes, _, l) = tabled();
+    let cases: [fn(&mut App); 2] = [
+        |a| a.doc.as_mut().unwrap().db.access.read_only = true,
+        |a| crate::ui_tests::restrict(a, |_| {}),
+    ];
+    for (n, change) in cases.into_iter().enumerate() {
+        let mut h = opened_on(bytes.clone(), l);
+        change(h.state_mut());
+        h.run_steps(2);
+        let was = saved(&h);
+        button(&mut h, "List View");
+        assert_eq!(h.state().view, View::List, "case {n}");
+        assert!(!h.state().dirty && saved(&h) == was, "case {n}");
+    }
+}
+
 /// The fields of the columns Save writes for layout `l`, left to right.
 fn written(h: &Harness<'_, App>, l: u32) -> Vec<u32> {
     let columns = fmstore::layouts::table_columns(&saved(h), l).unwrap();
@@ -1838,8 +1895,16 @@ fn columns_added_in_modify_table_view_stay() {
 fn a_merged_field_keeps_its_column() {
     let (bytes, i, l) = tabled();
     let mut h = opened_on(bytes, l);
-    let merged = fmp12::layouts::merge_ref_text(i.big.1, i.total, false);
-    in_layout_mode(&mut h, i.total, |ds| {
+    only_merged(&mut h, (i.big.1, i.total));
+    in_layout_mode(&mut h, i.amount, |ds| ds.delete_selection());
+    assert_eq!(written(&h, l), [i.name, i.total]);
+}
+
+/// Puts a text that merges `field` (occurrence, field) in the place of its
+/// object.
+fn only_merged(h: &mut Harness<'_, App>, (to, field): (u32, u32)) {
+    let merged = fmp12::layouts::merge_ref_text(to, field, false);
+    in_layout_mode(h, field, |ds| {
         let text = LayoutObject {
             id: 900,
             kind: 2,
@@ -1850,8 +1915,22 @@ fn a_merged_field_keeps_its_column() {
         ds.layout.objects.push(text);
         ds.delete_selection();
     });
-    in_layout_mode(&mut h, i.amount, |ds| ds.delete_selection());
-    assert_eq!(written(&h, l), [i.name, i.total]);
+}
+
+/// That column shows, with the field's values, on the screen and on paper.
+#[test]
+fn a_merged_fields_column_shows() {
+    let (bytes, i, l) = tabled();
+    let mut h = opened_on(bytes, l);
+    let before = columns(&h);
+    only_merged(&mut h, (i.big.1, i.amount));
+    assert_eq!(columns(&h), before);
+    assert!(drawn(&h).iter().any(|t| t.0 == "42"));
+    let pdf = h.state_mut().pdf_bytes_as(None, &Default::default());
+    let printed = fmstore::pdf::text::text(&pdf.unwrap());
+    for text in ["Amount", "42"] {
+        assert!(printed.contains(text), "{text}");
+    }
 }
 
 /// Clicks the `name` of kind `role`. (*Add Fields* is as big as the window

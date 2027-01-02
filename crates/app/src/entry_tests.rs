@@ -4362,6 +4362,58 @@ fn cell_entered(h: &Harness<'_, App>) -> (usize, String) {
     (r, t.field(f).unwrap().name.clone())
 }
 
+/// The cell being edited in Table view shows all its lines over the next rows,
+/// which stay where they are and get no click through it, and it grows while
+/// it is typed in. Several lines pasted stay so. Left, it shows its first line.
+#[test]
+fn an_entered_cell_shows_all_its_lines() {
+    let mut app = bills(4, 1, 1);
+    let db = &mut app.doc.as_mut().unwrap().db;
+    let bill = &db.tables[0];
+    let (t, r) = (bill.id, 0);
+    let name = bill.field_by_name("Nom").unwrap().id;
+    db.set_values(t, r, &[(name, "one\rtwo\rthree".into())]);
+    let mut h = as_table(app);
+    // Where a line with the text `s` is seen, and how late it is drawn.
+    let drawn = |h: &Harness<'_, App>, s: &str| {
+        h.output().shapes.iter().enumerate().find_map(|(i, c)| {
+            let egui::Shape::Text(t) = &c.shape else {
+                return None;
+            };
+            let seen = t.galley.job.sections[0].format.color != egui::Color32::TRANSPARENT;
+            let row = t.galley.rows.iter().find(|r| seen && r.text() == s)?;
+            let at = t.pos + row.rect().center().to_vec2();
+            c.clip_rect.contains(at).then_some((at, i))
+        })
+    };
+    let line = |h: &Harness<'_, App>, s: &str| drawn(h, s).map(|x| x.0);
+    let (first, next) = (line(&h, "one").unwrap(), line(&h, "B2").unwrap());
+    let high = line(&h, "B3").unwrap().y - next.y;
+    click_cell(&mut h, Role::TextInput, "one\rtwo\rthree");
+    let [a, b, c] = ["one", "two", "three"].map(|s| line(&h, s).unwrap());
+    assert!((a.y - first.y).abs() < 1.5, "{a} {first}");
+    let step = b.y - a.y;
+    assert!(step > 8.0 && (c.y - b.y - step).abs() < 1.1, "{a} {b} {c}");
+    assert_eq!(line(&h, "B2"), Some(next));
+    // The last line is over another record's row, and drawn after it.
+    assert!(c.y > first.y + high, "{c} {first} {high}");
+    let [over, under] = ["three", "B4"].map(|s| drawn(&h, s).unwrap().1);
+    assert!(over > under);
+    press(&mut h, c);
+    h.run_steps(4);
+    assert_eq!(cell_entered(&h), (r, "Nom".into()));
+    key(&mut h, Key::End);
+    h.event(egui::Event::Paste("!\nfour\nfive".into()));
+    h.run_steps(4);
+    assert!(line(&h, "five").unwrap().y > c.y + 1.5 * step);
+    let all = "one\rtwo\rthree!\rfour\rfive";
+    assert_eq!(values(&h, "Bills", "Nom")[0], all);
+    key(&mut h, Key::Tab);
+    assert_eq!(cell_entered(&h), (r, "Ville".into()));
+    assert!(line(&h, "one").is_some() && line(&h, "three!").is_none());
+    assert_eq!(values(&h, "Bills", "Nom")[0], all);
+}
+
 /// A field's drop-down list in its column of Table view, as in a form: it
 /// opens under the cell, a pick goes into that row's record and on to the
 /// next cell, Escape takes nothing; closed, the typing is completed.

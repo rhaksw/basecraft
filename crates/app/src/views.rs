@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use eframe::egui::emath::GuiRounding as _;
 use eframe::egui::{self, Stroke};
 use engine::Order;
 use fmp12::formats::Format;
@@ -20,7 +21,7 @@ use crate::chrome::{self, rgb};
 use crate::look::{self, Look};
 use crate::menus::{Act, context};
 use crate::modify_table::Modify;
-use crate::{App, Doc, DrawCtx, Mode, View, container, controls, i18n, tr, wpf};
+use crate::{App, Doc, DrawCtx, Mode, View, container, controls, i18n, lines, tr, wpf};
 
 pub fn tv(key: &'static str) -> &'static str {
     if !i18n::french() {
@@ -133,11 +134,17 @@ fn column(layout: &Layout, field: (u32, u32)) -> Option<&Column> {
 
 /// The fields of `layout`'s table (occurrence, field), the hidden ones too:
 /// in the file's order, then the others of the form ([`form_fields`]).
+///
+/// Measured in FileMaker Pro 26.0.1: the file's column of a field that only a
+/// text of the body merges shows, with the field's values. A table the file
+/// does not keep has one too, but its cells stay empty: it is left out here.
 fn table_fields(d: &Doc, layout: &Layout) -> Vec<(u32, u32)> {
     let form = form_fields(layout);
+    let body = std::cell::LazyCell::new(|| body_fields(layout));
     let exists = |(to, f)| d.db.table_of(to).is_some_and(|t| t.field(f).is_some());
-    let kept = layout.table.columns.iter();
-    let kept = kept.filter(|c| form.contains(&c.field) || c.added && exists(c.field));
+    let kept = layout.table.columns.iter().filter(|c| {
+        form.contains(&c.field) || (c.added || body.contains(&c.field)) && exists(c.field)
+    });
     let mut seen = BTreeSet::new();
     (kept.map(|c| c.field).chain(form.iter().copied()))
         .filter(|f| seen.insert(*f))
@@ -354,6 +361,88 @@ fn a_cell() -> LayoutObject {
     LayoutObject {
         kind: kind::FIELD,
         ..Default::default()
+    }
+}
+
+/// The box of the cell being edited: over the next rows, as high as all its
+/// lines need, as far as the window goes. So does FileMaker Pro 26.0.1 on a
+/// Mac.
+struct Opened {
+    /// A layer above the rows. (Made where the cell is, for Tab to go on from
+    /// it.)
+    ui: egui::Ui,
+    place: egui::Rect,
+    /// How much further down it may go.
+    below: f32,
+}
+
+impl Opened {
+    fn new(ui: &mut egui::Ui, id: egui::Id, cell: egui::Rect) -> Self {
+        let most = (ui.clip_rect().bottom() - cell.bottom()).max(0.0);
+        let high = lines::height(ui.ctx()).filter(|x| x.0 == id);
+        let more = (high.map_or(0.0, |x| x.1) - cell.height()).clamp(0.0, most);
+        let place = cell.with_max_y(cell.bottom() + more);
+        // (At another zoom the table is in a layer of its own already.)
+        let (ctx, from) = (ui.ctx().clone(), ui.layer_id());
+        let layer = egui::LayerId::new(from.order, from.id.with("bc_opened_cell"));
+        let parent = ctx.memory(|m| m.areas().parent_layer(from));
+        ctx.set_sublayer(parent.unwrap_or(from), layer);
+        let scaled = ctx.layer_transform_to_global(from).unwrap_or_default();
+        ctx.set_transform_layer(layer, scaled);
+        let ui = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(place));
+        let below = most - more;
+        Opened { ui, place, below }
+    }
+
+    /// Its fill and its lines. FileMaker's newer look has a `ring` around it.
+    fn paint(&self, fill: egui::Color32, line: u32, ring: bool) {
+        let (p, at) = (self.ui.painter(), self.place);
+        p.rect_filled(at, 0.0, fill);
+        let line = Stroke::new(1.0, rgb(line));
+        p.hline(at.x_range(), at.bottom() - 0.5, line);
+        p.vline(at.right() - 0.5, at.y_range(), line);
+        if ring {
+            let inside = at
+                .with_max_x(at.right() - 1.0)
+                .with_max_y(at.bottom() - 1.0);
+            let ring = Stroke::new(2.0, rgb(0x929395));
+            p.rect_stroke(inside, 0.0, ring, egui::StrokeKind::Inside);
+        }
+    }
+
+    /// The editor `id`: each line where the cell shows it.
+    fn edit(
+        &mut self,
+        (id, cell, lk): (egui::Id, egui::Rect, &Look),
+        buf: &mut dyn egui::TextBuffer,
+    ) -> egui::Response {
+        let (ui, at, o) = (&mut self.ui, self.place, a_cell());
+        // Lines that do not all fit into the cell start at its top.
+        let valign = if at.height() > cell.height() {
+            0
+        } else {
+            lk.valign
+        };
+        let lk = &Look {
+            valign,
+            ..lk.clone()
+        };
+        // (Less its lines. egui shows one point more than an editor's box.)
+        let min = at.min.round_to_pixels(ui.pixels_per_point());
+        let room = egui::Rect::from_min_max(min, at.max - egui::vec2(1.0, 2.0));
+        let scrolled = lines::scrolled(ui, id, true);
+        let mut lay = lines::layouter((&o, lk, at), room, None, (true, false), scrolled);
+        let ed = lk.edit(buf).id(id).align(egui::Align2::LEFT_TOP);
+        let r = crate::display::put_editor(ui, (id, at), room, ed.layouter(&mut lay));
+        let g = lay(ui, &*buf, 0.0);
+        let most = room.with_max_y(room.bottom() + self.below);
+        lines::follow(ui, id, most, scrolled, &g);
+        // Under several lines as much room as above them, or a line's. A
+        // single one that fits into the cell leaves it as it is.
+        let top = crate::display::text_box(lk, kind::FIELD, cell).top() - cell.top();
+        let under = if g.rows.len() > 1 { top.max(1.0) } else { 0.0 };
+        lines::needs(ui.ctx(), id, Some(&g), top + under);
+        r
     }
 }
 
@@ -844,27 +933,36 @@ impl App {
         rows
     }
 
+    /// Whether the file keeps what Browse mode changes of layout `lid`: not a
+    /// hosted or a read-only one, nor for an account that may not change the
+    /// layout.
+    pub(crate) fn keeps_layout(&self, lid: u32) -> bool {
+        let may = |d: &Doc| {
+            !d.db.access.read_only && d.db.layout_access(lid) == fmp12::security::MODIFIABLE
+        };
+        !self.hosted() && self.doc.as_ref().is_some_and(may)
+    }
+
     /// Whether the file keeps a column of `field` (occurrence, field) in the
     /// table of layout `lid`; `change` then changes it, by its place among
-    /// the columns, and the file is saved. Not in a file, or by an account,
-    /// that may not change the layout, nor in a table BaseCraft does not
-    /// know ([`fmstore::layouts::table_columns`]): what changes there lasts
-    /// until the file closes.
+    /// the columns, and the file is saved. Not where the layout is not kept
+    /// ([`App::keeps_layout`]), nor in a table BaseCraft does not know
+    /// ([`fmstore::layouts::table_columns`]): what changes there lasts until
+    /// the file closes.
     fn keep_column(
         &mut self,
         lid: u32,
         field: (u32, u32),
         change: impl Fn(&mut Vec<Column>, usize),
     ) -> bool {
-        let hosted = self.hosted();
+        let keeps = self.keeps_layout(lid);
         let Some(d) = self.doc.as_mut() else {
             return false;
         };
-        let may = d.db.layout_access(lid) == fmp12::security::MODIFIABLE;
         let known = fmstore::layouts::table_columns(d.file.bytes(), lid);
         let own = d.layouts.iter().find(|l| l.id == lid);
         let own = own.filter(|_| known.is_ok_and(|k| k.is_some()));
-        let Some(l) = own.filter(|_| !hosted && !d.db.access.read_only && may) else {
+        let Some(l) = own.filter(|_| keeps) else {
             return false;
         };
         let mut table = kept_table(d, l, field);
@@ -1758,6 +1856,9 @@ impl App {
                 ui.allocate_exact_size(egui::vec2(row_w, high * n as f32), egui::Sense::hover());
             }
         };
+        // The box of the cell being edited: a press there is none on the rows
+        // it covers.
+        let mut opened: Option<egui::Rect> = None;
         for i in rows {
             let rec = found[i];
             gap(ui, i - next);
@@ -1767,7 +1868,10 @@ impl App {
             if mac {
                 paint_last(ui.painter(), row, &frame);
             }
-            if ui.input(|x| x.pointer.any_pressed()) && ui.rect_contains_pointer(row) {
+            if ui.input(|x| x.pointer.any_pressed())
+                && ui.rect_contains_pointer(row)
+                && !opened.is_some_and(|b| ui.rect_contains_pointer(b))
+            {
                 clicked_row = Some(i);
                 pressed = true;
             }
@@ -1945,6 +2049,11 @@ impl App {
                 });
                 let keys = controls::drop_keys(ui, edit_id);
                 let focused = ui.memory(|m| m.has_focus(edit_id));
+                // Entered, it shows all its lines.
+                let mut over = (focused && !hidden[k]).then(|| Opened::new(ui, edit_id, cell));
+                let place = over.as_ref().map(|o| o.place);
+                opened = opened.or(place);
+                let place = place.unwrap_or(cell);
                 // Not entered, a cell shows its field's format.
                 let shown = (!focused && !hidden[k]).then(|| {
                     let v = d.db.value_rep(t, rec, f, 1);
@@ -1968,6 +2077,9 @@ impl App {
                 }
                 let before = context::before_editor(ui, edit_id);
                 let typed_from = (s.clone(), crate::editing::selection(ui.ctx(), edit_id));
+                // Several lines pasted stay so. (Tab and Return go on.)
+                let on = field_flags::FO_NEXT_TAB | field_flags::FO_NEXT_RETURN;
+                let pasted = !prohibited && crate::typed_breaks(ui, edit_id, on, s);
                 // A cell not entered shows what it will hold once it is.
                 let mut form = (held.is_none() && !focused)
                     .then_some(sys_loc.as_ref())
@@ -1986,39 +2098,49 @@ impl App {
                     true => in_cell.color,
                     false => egui::Color32::TRANSPARENT,
                 };
-                // What is typed stands where the text was drawn.
-                let inside = crate::display::text_box(in_cell, kind::FIELD, cell);
-                let mut margin = egui::Margin {
-                    left: (inside.left() - cell.left()).round() as i8,
-                    right: (cell.right() - inside.right()).round() as i8,
-                    ..egui::Margin::ZERO
-                };
-                let mut down = egui::Align::Center;
-                if focused && in_cell.valign != 1 {
-                    let like = a_cell();
-                    let (line, _) = crate::display::edit_place(&like, in_cell, cell, buf.as_str());
-                    let half = ui.fonts_mut(|f| f.row_height(&in_cell.font())) / 2.0;
-                    if in_cell.valign == 0 {
-                        down = egui::Align::Min;
-                        margin.top = (line.center().y - half - cell.top()).round() as i8;
-                    } else {
-                        down = egui::Align::Max;
-                        margin.bottom = (cell.bottom() - half - line.center().y).round() as i8;
+                let r = if let Some(over) = &mut over {
+                    let blank = if mac { 0xFFFFFF } else { frame.rows[i % 2] };
+                    let fill = in_cell.background.unwrap_or(rgb(blank));
+                    over.paint(fill, frame.line, mac && !frame.edged);
+                    over.edit((edit_id, cell, in_cell), buf)
+                } else {
+                    // What is typed stands where the text was drawn.
+                    let inside = crate::display::text_box(in_cell, kind::FIELD, cell);
+                    let mut margin = egui::Margin {
+                        left: (inside.left() - cell.left()).round() as i8,
+                        right: (cell.right() - inside.right()).round() as i8,
+                        ..egui::Margin::ZERO
+                    };
+                    let mut down = egui::Align::Center;
+                    if focused && in_cell.valign != 1 {
+                        let (like, text) = (a_cell(), buf.as_str());
+                        let (line, _) = crate::display::edit_place(&like, in_cell, cell, text);
+                        let half = ui.fonts_mut(|f| f.row_height(&in_cell.font())) / 2.0;
+                        if in_cell.valign == 0 {
+                            down = egui::Align::Min;
+                            margin.top = (line.center().y - half - cell.top()).round() as i8;
+                        } else {
+                            down = egui::Align::Max;
+                            margin.bottom = (cell.bottom() - half - line.center().y).round() as i8;
+                        }
                     }
-                }
-                let across = [egui::Align::Min, egui::Align::Center, egui::Align::Max];
-                // (An editor higher than its cell does not push the next row.)
-                let r = ui.place(
-                    cell,
-                    in_cell
+                    let across = [egui::Align::Min, egui::Align::Center, egui::Align::Max];
+                    let ed = in_cell
                         .edit(buf)
                         .id(edit_id)
                         .password(hidden[k])
                         .align(egui::Align2([across[in_cell.align as usize], down]))
                         .frame(egui::Frame::NONE.inner_margin(margin))
                         .text_color(color)
-                        .min_size(cell.size()),
-                );
+                        .min_size(cell.size());
+                    // (One higher than its cell does not push the next row.)
+                    ui.place(cell, ed)
+                };
+                // (What follows is drawn over the box.)
+                let ui = match &mut over {
+                    Some(o) => &mut o.ui,
+                    None => &mut *ui,
+                };
                 if dots {
                     paint(ui, cell, crate::controls::bullets(s), in_cell, None);
                 } else if let Some((text, color)) = shown {
@@ -2041,14 +2163,14 @@ impl App {
                 }
                 crate::fonts::note(ui.ctx(), r.id, family(in_cell), in_cell.font_size);
                 // (egui says so of a read-only text too.)
-                let mut changed = r.changed() && !prohibited;
+                let mut changed = (r.changed() || pasted) && !prohibited;
                 let typed = changed;
                 let form = |v: &String| match &sys_loc {
                     Some((ty, loc)) if held.is_some() => crate::system_form(v, *ty, loc),
                     _ => v.clone(),
                 };
                 if let Some((list, auto)) = &drop {
-                    let at = (edit_id, [cell; 2], more.1, arrows);
+                    let at = (edit_id, [place, cell], more.1, arrows);
                     let (list, keys) = ((list, *auto && !prohibited), (&keys[..], lang));
                     let of = ((t, rec, f), &mut *s);
                     let (other, _) = crate::after_drop_down(
