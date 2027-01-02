@@ -46,7 +46,8 @@ impl Recalc {
 /// An auto-enter calculation or a lookup.
 pub(crate) struct Auto {
     pub id: u32,
-    /// The fields the calculation reads, and the record's own among them.
+    /// The fields the calculation reads; `reads`: the record's own among
+    /// them, and the match fields of those it reads in other tables.
     pub refs: Vec<Ref>,
     /// [`calc::parser::reads_elsewhere`].
     pub elsewhere: bool,
@@ -134,6 +135,12 @@ impl Plan {
             let reads_self = |s: &String| calc::parser::reads_self(s, &custom);
             let reads_self = f.auto_calc.as_ref().is_some_and(reads_self);
             let elsewhere = |s: &String| calc::parser::reads_elsewhere(s, &custom);
+            // A related field is read through the match fields: a change of
+            // them changes it too (SCH-03 §2.12, AE04, AE05).
+            let links = refs.iter().filter_map(|r| r.table.as_deref());
+            let links = links.filter(|o| !own(o, f)).filter_map(|o| db.to_named(o));
+            let links = links.filter_map(|o| db.link_keys(f.context, o.id));
+            let links: Vec<u32> = links.flatten().collect();
             auto.push(Auto {
                 id: f.id,
                 reads_self,
@@ -141,7 +148,7 @@ impl Plan {
                 empties: mine.len() == refs.len()
                     && mine.iter().all(|f| f.kind != FieldKind::Summary)
                     && !reads_self,
-                reads: mine.iter().map(|f| f.id).collect(),
+                reads: mine.iter().map(|f| f.id).chain(links).collect(),
                 refs,
                 keys: lookup.unwrap_or_default(),
             });

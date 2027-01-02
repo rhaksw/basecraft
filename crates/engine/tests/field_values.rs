@@ -1164,3 +1164,109 @@ fn auto_enter_options_of_a_global_leave_the_record_alone() {
     assert_eq!(held, [f[0]]);
     assert_eq!(raw(&db, t, r, f[1]), "kept");
 }
+
+/// AE04, AE05 and AE08 to AE13: a match field changed, itself or through a
+/// calculation that gives the same result, makes the lookup and the
+/// calculation that replaces again; another field does not.
+#[test]
+fn what_follows_a_match_field_is_entered_again() {
+    for through in [false, true] {
+        let (mut file, mut db, people) = new_file();
+        let text = |n: &str| FieldSpec::new(n, DataType::Text);
+        let p = add(&mut db, &mut file, people, &[text("Id"), text("Nom")]);
+        let bills = db.add_table(&mut file, "Bills").unwrap();
+        let key = FieldSpec::calculated("k2", DataType::Number, "GetAsNumber ( code )");
+        let mut b = add(
+            &mut db,
+            &mut file,
+            bills,
+            &[text("code"), key, text("Montant")],
+        );
+        let to = |t: u32| db.occurrences.iter().find(|o| o.base_table == t).unwrap();
+        let (pto, bto, name) = (to(people).id, to(bills).id, to(people).name.clone());
+        let id = FieldSpec::new("Id", DataType::Number);
+        db.set_field(&mut file, people, p[0], &id).unwrap();
+        let rel = RelationshipSpec::equal(bto, b[usize::from(through)], pto, p[0]);
+        db.add_relationship(&mut file, &rel).unwrap();
+        let mut look = text("lk");
+        look.auto_enter.lookup = Some(Lookup {
+            context: bto,
+            from: pto,
+            field: p[1],
+            no_match: NoMatch::DontCopy,
+            copy_empty: false,
+        });
+        let calc = format!("{name}::Nom");
+        let more = [
+            look,
+            auto("acR", DataType::Text, &calc, true),
+            auto("acK", DataType::Text, &calc, false),
+        ];
+        b.extend(add(&mut db, &mut file, bills, &more));
+        for (id, n) in [("1", "Dupont"), ("5", "Martin")] {
+            let r = db.new_record(people).unwrap();
+            db.set_values(people, r, &[(p[0], id.into()), (p[1], n.into())]);
+        }
+        let r = db.new_record(bills).unwrap();
+        for (renamed, field, v, want) in [
+            ("Martin", 0, "1", "Dupont"),
+            ("Martin", 0, "5", "Martin"),
+            ("Martin2", 0, "05", "Martin2"),
+            ("Martin3", 2, "7", "Martin2"),
+            ("Martin3", 0, "5 ", "Martin3"),
+            ("Martin4", 0, "5 ", "Martin4"),
+        ] {
+            db.set_values(people, 1, &[(p[1], renamed.into())]);
+            db.set_values(bills, r, &[(b[field], v.into())]);
+            let got = [3, 4, 5].map(|i| raw(&db, bills, r, b[i]));
+            assert_eq!(got, [want, want, "Dupont"], "{through} {v}");
+        }
+    }
+}
+
+/// AE14 to AE16: the calculations that read a serial on commit are entered
+/// with it; of those that read a modification stamp, the one that replaces
+/// follows it.
+#[test]
+fn calculations_on_a_serial_on_commit_and_on_a_stamp() {
+    use engine::When::Commit;
+    let (mut file, mut db, t) = new_file();
+    let mut sc = FieldSpec::new("sc", DataType::Number);
+    sc.auto_enter.serial = Some("1".into());
+    sc.auto_enter.serial_on_commit = true;
+    let mut mt = FieldSpec::new("mt", DataType::Timestamp);
+    mt.auto_enter.stamp = Some(fmp12::schema::AutoStamp::ModificationTimestamp);
+    let specs = [
+        sc,
+        mt,
+        auto("cSR", DataType::Number, "sc", true),
+        auto("cSK", DataType::Number, "sc", false),
+        auto("cMR", DataType::Timestamp, "mt", true),
+        auto("cMK", DataType::Timestamp, "mt", false),
+        FieldSpec::new("Montant", DataType::Number),
+    ];
+    let f = add(&mut db, &mut file, t, &specs);
+    let r = db.new_record(t).unwrap();
+    let all = |db: &Database| [0, 2, 3].map(|i| raw(db, t, r, f[i]));
+    let stamps = |db: &Database| [1, 4, 5].map(|i| raw(db, t, r, f[i]));
+    assert_eq!(all(&db), ["", "", ""]);
+    let [made, ..] = stamps(&db);
+    assert!(!made.is_empty());
+    assert_eq!(stamps(&db), [&made; 3].map(String::clone));
+    // (Checked first, it is as it was.)
+    assert!(db.validate_commit(t, r, true, true).is_empty());
+    assert_eq!(all(&db), ["", "", ""]);
+    db.assign_serials(t, r, Commit);
+    assert_eq!(all(&db), ["1", "1", "1"]);
+    // Changed later: as if made long ago.
+    let old = "1/1/2020 08:00:00";
+    let x = db.tables.iter_mut().find(|x| x.id == t).unwrap();
+    for i in [1, 4, 5] {
+        x.records[r].values.insert(f[i], old.into());
+    }
+    db.set_values(t, r, &[(f[6], "2".into())]);
+    let [now, follows, kept] = stamps(&db);
+    assert_ne!(now, old);
+    assert_eq!((follows, kept.as_str()), (now, old));
+    assert_eq!(all(&db), ["1", "1", "1"]);
+}

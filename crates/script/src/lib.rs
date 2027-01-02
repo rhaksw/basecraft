@@ -2858,6 +2858,15 @@ impl Engine {
             self.moved_foreign(host, &ids);
             out.extend(gone.into_iter().map(id_alone));
         }
+        // One open in another window keeps them all (SCH-04 §2.10, V46).
+        let free = by_table(doomed)
+            .into_iter()
+            .filter(|(t, _)| !foreign(*t))
+            .try_for_each(|(t, rows)| self.free(host, t, &rows));
+        if let Err(code) = free {
+            host.db().access.denied = Some(code);
+            return out;
+        }
         let gone = host.db().take_doomed(doomed);
         let at: Vec<_> = gone.iter().map(|(t, r, x)| (*t, *r, x.id)).collect();
         for (t, del) in by_table(&at) {
@@ -4576,6 +4585,10 @@ impl Engine {
                         w.requests.push(Request::default());
                     }
                     w.current_request = w.current_request.min(w.requests.len() - 1);
+                } else if Self::related_row(host).is_some() {
+                    // Whether or not the portal lets the user delete
+                    // (SCH-04 §2.10, V36, V37).
+                    return self.delete_portal_row(host, *dialog);
                 } else if *dialog {
                     Self::context(host).2.ok_or(error::RECORD_MISSING)?;
                     let d = Dialog {

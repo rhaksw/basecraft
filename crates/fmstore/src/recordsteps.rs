@@ -144,9 +144,15 @@ pub fn delete_record<R: Records + ?Sized>(r: &mut R) -> Result<u16, RecordError>
     if let Err(c) = r.lock() {
         return Ok(c);
     }
+    // One never committed takes no related record (SCH-04 §2.10, V45).
+    let was_new = r.open_state() == 1;
     r.release();
     r.discard();
-    r.delete()?;
+    if was_new {
+        r.drop_new()?;
+    } else {
+        r.delete()?;
+    }
     Ok(0)
 }
 

@@ -1298,6 +1298,17 @@ impl App {
         self.messages.push((String::new(), text.into()));
     }
 
+    /// The record being edited with the values of its last commit, or with
+    /// `back`, those typed: what it held.
+    fn swap_committed(&mut self, back: Option<engine::Record>) -> Option<engine::Record> {
+        let (t, r) = self.editing?;
+        let was = self.m5.snapshot.as_ref().filter(|s| (s.0, s.1) == (t, r));
+        let to = back.or_else(|| was.map(|s| s.2.clone()))?;
+        let db = &mut self.doc.as_mut()?.db;
+        let tb = db.tables.iter_mut().find(|x| x.id == t)?;
+        Some(std::mem::replace(tb.records.get_mut(r)?, to))
+    }
+
     /// Why `doomed`, some of them in other files, cannot all go now: a
     /// record open in another window, or this file is read-only.
     fn chain_busy(&mut self, doomed: &[(u32, usize, u32)]) -> bool {
@@ -1319,11 +1330,27 @@ impl App {
         t: u32,
         records: &[usize],
     ) -> Option<Vec<(u32, engine::Record)>> {
+        // The related records are those of the values committed, not of the
+        // ones being typed; a new record has none (SCH-04 §2.10, V40, V44).
+        let new = (self.created).filter(|c| c.0 == t && records.contains(&c.1));
+        let typed = self.swap_committed(None);
         let may = self.deletable(t, records);
         if may.len() < records.len() {
             self.delete_refused(t, records);
         }
-        let doomed = self.doc.as_mut()?.db.doomed_records(t, &may, true);
+        let old: Vec<usize> = (may.iter().copied())
+            .filter(|r| new.is_none_or(|c| c.1 != *r))
+            .collect();
+        let db = &mut self.doc.as_mut()?.db;
+        let mut doomed = db.doomed_records(t, &old, true);
+        if let Some((_, r)) = new.filter(|c| may.contains(&c.1))
+            && !doomed.iter().any(|d| (d.0, d.1) == (t, r))
+        {
+            doomed.extend(db.doomed_records(t, &[r], false));
+        }
+        if let Some(x) = typed {
+            self.swap_committed(Some(x));
+        }
         if doomed.is_empty() {
             return None;
         }

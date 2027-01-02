@@ -1001,3 +1001,37 @@ fn a_data_api_read_sums_by_its_sort() {
     let parts: Vec<String> = rows.map(|r| r["fieldData"]["Part"].to_string()).collect();
     assert_eq!(parts, ["7", "7", "7", "8"]);
 }
+
+/// SCH-04 V42, V45, V46: a cascade follows the key as it was committed, a
+/// new record has none, and a related record open in another window keeps
+/// them all.
+#[test]
+fn a_cascade_follows_the_committed_key() {
+    let (h, [_, ito, cl, il]) = cascade_host();
+    let (to, _) = layout_table(&h.db, cl).unwrap();
+    let p = h.db.relationships.last().unwrap().predicates[0].clone();
+    let (key, other) = (p.left_field, p.right_field);
+    let del = || delete(id::DELETE_RECORD);
+    for (steps, want) in [
+        (vec![set(to, key, "2"), del()], (0, 1, 0)),
+        (
+            vec![plain(id::NEW_RECORD), set(to, key, "1"), del()],
+            (0, 2, 2),
+        ),
+        (
+            vec![
+                to_layout(il),
+                set(ito, other, "1"),
+                plain(sid::NEW_WINDOW),
+                to_layout(cl),
+                del(),
+            ],
+            (301, 2, 2),
+        ),
+    ] {
+        let (mut h, [inv, ..]) = cascade_host();
+        let t = layout_table(&h.db, cl).unwrap().1.id;
+        let (_, o) = go(&mut h, steps);
+        assert_eq!((o.last_error, count(&h, t), count(&h, inv)), want);
+    }
+}

@@ -7346,3 +7346,40 @@ fn accents_and_a_paste_left_by_the_toolbar() {
 }
 
 mod u03;
+
+/// SCH-04 V40, V44: the lines deleted with a bill are those of its number
+/// as it was committed, not as typed; a new bill takes none.
+#[test]
+fn a_deletion_takes_the_lines_of_the_committed_number() {
+    let set_up = || {
+        let mut app = bills(2, 2, 3);
+        let d = app.doc.as_mut().unwrap();
+        let rel = d.db.relationships.last_mut().unwrap();
+        *rel.raw.last_mut().unwrap() |= fmp12::graph::RIGHT_DELETE;
+        let by = |n: &str| d.db.tables.iter().find(|t| t.name == n).unwrap();
+        let (id, key) = (
+            by("Bills").field_by_name("Id").unwrap().id,
+            by("Lines").field_by_name("BillId").unwrap().id,
+        );
+        let lines = by("Lines").id;
+        d.db.set_values(lines, 1, &[(key, "2".into())]);
+        let o = d.layouts[app.layout].objects.iter_mut();
+        let o = o.into_iter().find(|o| o.id == 100).unwrap();
+        o.field.as_mut().unwrap().1 = u64::from(id);
+        run(app)
+    };
+    let mut h = set_up();
+    enter(&mut h, 100, 0);
+    retype(&mut h, "2");
+    h.state_mut().delete_records(&[0]);
+    assert_eq!(values(&h, "Bills", "Nom"), ["B2"]);
+    assert_eq!(values(&h, "Lines", "Item"), ["L2"]);
+    let mut h = set_up();
+    h.state_mut().new_record();
+    h.run_steps(3);
+    enter(&mut h, 100, 0);
+    retype(&mut h, "1");
+    h.state_mut().delete_records(&[2]);
+    assert_eq!(values(&h, "Bills", "Nom"), ["B1", "B2"]);
+    assert_eq!(values(&h, "Lines", "Item"), ["L1", "L2"]);
+}

@@ -3569,8 +3569,8 @@ impl Database {
                 }
             }
             self.copy_visited(ti, r);
+            self.stamp(table, r);
             self.auto_enter(table, r, &[], &[], Enter::New);
-            self.touch(table, r);
         }
         self.settle(table, r);
         Some(r)
@@ -3673,7 +3673,7 @@ impl Database {
                 x.values.insert(f.id, v);
             }
         }
-        self.touch(table, r);
+        self.stamp(table, r);
         self.auto_enter(table, r, &ids, &[], Enter::Copied);
         // Its stored calculations follow its own values.
         self.settle(table, r);
@@ -3878,6 +3878,11 @@ impl Database {
         let set: Vec<u32> = set.iter().map(|k| split_rep_key(*k).0).collect();
         let mut dirty = set.clone();
         let plan = self.plan(table);
+        // A calculation that reads them counts as changed, even when it
+        // gives the same result (SCH-03 §2.13, AE08 to AE12).
+        if how != Enter::Relookup {
+            dirty.extend(self.stored_dependents(table, &set));
+        }
         for a in &plan.auto {
             if self.auto_off.contains(&a.id) {
                 continue;
@@ -3950,6 +3955,7 @@ impl Database {
             let is = held(self);
             if is != was {
                 dirty.push(f.id);
+                dirty.extend(self.stored_dependents(table, &[f.id]));
                 if is.is_none() {
                     emptied.push(f.id);
                 }
@@ -4006,7 +4012,12 @@ impl Database {
     /// The match fields of lookup `l`: this record's side of the first
     /// relationship. `None` when its table is not related.
     pub(crate) fn lookup_keys(&self, l: &fmp12::schema::Lookup) -> Option<Vec<u32>> {
-        let &(a, _, i) = self.path(l.context, l.from)?.first()?;
+        self.link_keys(l.context, l.from)
+    }
+
+    /// The match fields of occurrence `from` on the way to `to`.
+    pub(crate) fn link_keys(&self, from: u32, to: u32) -> Option<Vec<u32>> {
+        let &(a, _, i) = self.path(from, to)?.first()?;
         let rel = &self.relationships[i];
         let mine = |p: &fmp12::graph::Predicate| match rel.left == a {
             true => p.left_field,
@@ -4347,10 +4358,17 @@ impl Database {
                 f.def.serial_next = next;
             }
         }
+        let mut given = Vec::new();
         for (f, reps) in values.fields {
+            given.push(u32::from(f));
             for (r, v) in reps {
                 rec.values.insert(rep_key(u32::from(f), u32::from(r)), v);
             }
+        }
+        // At the creation the auto-enter calculations come after, all of
+        // them; on commit those that read the number (SCH-03 §2.14, AE14).
+        if when == When::Commit && !given.is_empty() {
+            self.auto_enter(table, record, &given, &[], Enter::Set);
         }
     }
 
@@ -4382,10 +4400,20 @@ impl Database {
         }
     }
 
-    /// Applies modification stamps after a record changed.
+    /// Applies modification stamps after a record changed, then the
+    /// auto-enter calculations that read them (SCH-03 §2.14, AE15, AE16).
     pub fn touch(&mut self, table: u32, record: usize) {
+        let moved = self.stamp(table, record);
+        if !moved.is_empty() {
+            self.auto_enter(table, record, &moved, &[], Enter::Set);
+        }
+    }
+
+    /// The modification stamps alone: the fields that changed.
+    fn stamp(&mut self, table: u32, record: usize) -> Vec<u32> {
+        let mut moved = Vec::new();
         let Some(ti) = self.tables.iter().position(|t| t.id == table) else {
-            return;
+            return moved;
         };
         let fields = self.tables[ti].fields.clone();
         for f in fields.iter().filter(|f| {
@@ -4395,10 +4423,13 @@ impl Database {
         }) {
             if let Some(v) = self.auto_value(table, record, f, false)
                 && let Some(x) = self.tables[ti].records.get_mut(record)
+                && x.values.get(&f.id) != Some(&v)
             {
                 x.values.insert(f.id, v);
+                moved.push(f.id);
             }
         }
+        moved
     }
 
     fn auto_value(&self, table: u32, record: usize, f: &Field, creating: bool) -> Option<String> {

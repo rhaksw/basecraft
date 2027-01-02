@@ -816,3 +816,28 @@ fn a_filtered_portal_lists_the_record_being_made() {
     assert_eq!(e.run_step(&mut h, &plain(id::COMMIT)).last_error, 0);
     assert_eq!(rows(&h), before);
 }
+
+/// SCH-04 V36, V37: Delete Record with a portal row active deletes that
+/// row's record, whether the portal allows it or not; with no row active,
+/// the layout's.
+#[test]
+fn delete_record_takes_the_portal_rows_record() {
+    use fmp12::layouts::portal_flags::ALLOW_DELETE;
+    for flags in [0, ALLOW_DELETE] {
+        let (mut h, mut e, _, name, tasks) = host();
+        let staff = h.db.table_of(name[0]).unwrap().id;
+        let layout = h.win.layout;
+        let l = h.db.layouts.iter_mut().find(|l| l.id == layout).unwrap();
+        l.objects[0].portal_flags = flags;
+        let del = || super::foundsets::delete(id::DELETE_RECORD);
+        for s in [go_row(1), del()] {
+            assert_eq!(e.run_step(&mut h, &s).last_error, 0);
+        }
+        assert_eq!(column(&h, tasks), ["b", "c"]);
+        assert_eq!(column(&h, [staff, name[1]]), ["Ann", "Bob"]);
+        for s in [plain(id::COMMIT), del()] {
+            assert_eq!(e.run_step(&mut h, &s).last_error, 0);
+        }
+        assert_eq!(column(&h, [staff, name[1]]), ["Bob"]);
+    }
+}

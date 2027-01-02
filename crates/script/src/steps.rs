@@ -1350,7 +1350,11 @@ impl Engine {
 
     /// Delete Portal Row: the related record of the current portal row,
     /// unless the account may not delete it or another window holds it.
-    fn delete_portal_row(&mut self, host: &mut dyn Host, dialog: bool) -> Result<Flow, u32> {
+    pub(crate) fn delete_portal_row(
+        &mut self,
+        host: &mut dyn Host,
+        dialog: bool,
+    ) -> Result<Flow, u32> {
         Self::context(host);
         let row = host.db().windows.portal_row;
         let Some((pto, r)) = row.filter(|r| r.1 != engine::CREATION_ROW) else {
