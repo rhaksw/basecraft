@@ -142,6 +142,7 @@ All notable changes to BaseCraft are listed here. The format follows
 - Create Data File on a file that is open gives error 300. Before, it emptied the file.
 - Execute FileMaker Data API: creating a record with `portalData` also creates its related records. Before, they were left out without a word.
 - The Cut, Copy, Paste and Clear steps take a container's file as a whole: it can be moved or copied to another container. Before, Cut and Paste were refused.
+- A pop-up menu whose list has the same value twice, with two values of the second field, is checked on the row that the field shows.
 - The Sort Records step follows the two boxes of its sort order: records kept in sorted order, and empty values last. Before, it ignored both.
 - Transactions: a Commit Transaction step in a sub-script no longer commits the transaction of the script that called it. Leaving a loop from inside a transaction reverts it at once. When the record being edited can't be committed, Open Transaction skips its whole block. Commit Transaction checks and commits the record still open in the window where the transaction began, even when another window is in front.
 - Checking a box of a checkbox set adds its value after the others, and unchecking it removes one line. The other lines of the field keep their order, duplicates included.

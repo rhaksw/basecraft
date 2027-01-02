@@ -92,8 +92,8 @@ fn list_events(ui: &egui::Ui, field: bool) -> Vec<egui::Event> {
 
 /// The rows of an open drop-down list or pop-up menu, `label` giving what
 /// each value shows, then the items `more`; the row picked. Only the rows
-/// in sight are drawn. The field's value `current` is at hand when the list
-/// opens; the arrow, page, Home and End keys move, Enter picks.
+/// in sight are drawn. The field's value `current`, which it shows as
+/// `shown`, is at hand when the list opens; the arrow, page, Home and End keys move, Enter picks.
 ///
 /// `typing`: a drop-down list, under a text field that keeps the keyboard:
 /// the events it left to the list and the file's language. LAY-15 §2.3:
@@ -104,12 +104,21 @@ fn list_events(ui: &egui::Ui, field: bool) -> Vec<egui::Event> {
 pub(crate) fn list_rows(
     ui: &mut egui::Ui,
     (values, longest): (&[String], &str),
-    current: &str,
+    (current, shown): (&str, &str),
     typing: Option<(&[egui::Event], Language)>,
     more: &[Ask],
     label: impl Fn(usize) -> String,
 ) -> Option<Pick> {
     let n = values.len() + more.len();
+    // A value may come back for another one of the second field: its row is
+    // then the one whose text the field shows (SCH-06 v1.6 V46, V48).
+    let same = |i: &usize| values[*i] == current;
+    let held = || {
+        let mut rows = (0..values.len()).filter(same);
+        rows.clone()
+            .find(|i| label(*i) == shown)
+            .or_else(|| rows.next())
+    };
     let id = ui.scope_id().with("at_hand");
     let (pass, now) = (ui.ctx().cumulative_pass_nr(), ui.input(|i| i.time));
     let mut at: AtHand = ui.data(|d| d.get_temp(id)).unwrap_or_default();
@@ -117,7 +126,7 @@ pub(crate) fn list_rows(
     if opened {
         let before = ui.memory(|m| m.focused()).filter(|_| typing.is_none());
         at = AtHand {
-            row: values.iter().position(|v| v == current),
+            row: held(),
             scroll_at: Some(pass),
             before,
             ..Default::default()
@@ -247,9 +256,7 @@ pub(crate) fn list_rows(
         egui::pos2(all.left(), row_top(first)),
         egui::pos2(all.right(), row_top(end)),
     );
-    // (The first one: a value may come back for another second field's.)
-    let checked = values.iter().position(|v| v == current);
-    let checked = checked.filter(|_| typing.is_none());
+    let checked = held().filter(|_| typing.is_none());
     ui.scope_builder(egui::UiBuilder::new().max_rect(seen), |ui| {
         for i in first..end {
             let text = match values.get(i) {
@@ -471,7 +478,7 @@ pub(crate) fn drop_list(
                             .show(ui, |ui| {
                                 let label = |i: usize| list.1[i].clone();
                                 let rows = (&list.0[..], &*list.2);
-                                list_rows(ui, rows, s, Some((keys, lang)), more, label)
+                                list_rows(ui, rows, (s, ""), Some((keys, lang)), more, label)
                             })
                             .inner
                     })
@@ -675,7 +682,7 @@ pub(crate) fn pop_up(
                     }
                     let longest = list.3.iter().max_by_key(|t| t.chars().count());
                     let rows = (&list.0[..], longest.map_or("", String::as_str));
-                    list_rows(ui, rows, s, None, more, |i| list.3[i].clone())
+                    list_rows(ui, rows, (s, shown), None, more, |i| list.3[i].clone())
                 })
                 .inner
         });

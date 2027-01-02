@@ -4258,6 +4258,29 @@ fn a_list_shows_each_second_value() {
     }
 }
 
+/// SCH-06 v1.6 (V45 to V48): of two rows of one value, the menu opens on the
+/// one the field shows, its first record's, wherever it stands.
+#[test]
+fn a_menu_opens_on_the_row_the_field_shows() {
+    let mut app = drop_downs(0);
+    let li = app.layout;
+    let d = app.doc.as_mut().unwrap();
+    let bills = d.db.tables.iter().find(|t| t.name == "Bills").unwrap();
+    let of = |n: &str| bills.field_by_name(n).unwrap().id;
+    let (t, id, nom) = (bills.id, of("Id"), of("Nom"));
+    d.db.set_values(t, 0, &[(id, "1".into()), (nom, "Vingt".into())]);
+    d.db.set_values(t, 1, &[(id, "1".into()), (nom, "Black".into())]);
+    let l = &mut d.layouts[li];
+    l.objects.retain(|o| o.id == 102);
+    l.objects[0].display = 2;
+    let mut h = run(app);
+    enter(&mut h, 102, 0);
+    assert_eq!(
+        rows(&h),
+        (vec!["Black".into(), "Vingt".into()], Some("Vingt".into()))
+    );
+}
+
 /// AE02: in a portal's empty last row, what is typed into the match field makes
 /// the line, which keeps the bill's own number.
 #[test]
