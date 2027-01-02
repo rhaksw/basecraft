@@ -90,12 +90,12 @@ fn field_lost(f: &Field, external: bool) -> Vec<&'static str> {
     let o = f.options();
     let summary = f.definition.and_then(|d| d.kind()) == Some(FieldKind::Summary);
     let value = matches!(o.auto_value(), Some(ModificationName | ModificationTime));
-    // SCH-03 §2.4: W5 `0020` is off only to evaluate all the same, in a
-    // formula with a field (its occurrence: a 3-byte key, `03 D0`…).
+    // (Only in a formula with a field: its occurrence is a 3-byte key,
+    // `03 D0`…)
     let calculated = f.definition.and_then(|d| d.kind()) == Some(FieldKind::Calculation);
     let source = f.formula.iter().filter(|(k, _)| k.full == [vec![5]]);
     let fields = (source.map(|s| s.1)).any(|v| v.windows(2).any(|w| w == [0x03, 0xD0]));
-    let always = calculated && fields && o.word(5) & 0x0020 == 0;
+    let always = calculated && fields && o.always_evaluate();
     [
         (summary, "summary"),
         (always, "evaluated even when its fields are empty"),

@@ -503,7 +503,7 @@ fn op_code(op: SummaryOp) -> u8 {
 /// `fmstore`'s [`Definition`](fmstore::fields::Definition) and
 /// [`Options`](fmstore::options::Options) (SCH-02, SCH-03). The bits
 /// SCH-03 does not type are set raw: W5 `0400` lookup and `0020` (see
-/// [`Field::auto_always_evaluate`]); W7 `0100` value list, `8000` / `0080`
+/// [`Field::always_evaluate`]); W7 `0100` value list, `8000` / `0080`
 /// custom message, `0001` calculation.
 fn option_block(spec: &FieldSpec, language: u32) -> Vec<u8> {
     let language = spec.index_language.unwrap_or(language);
@@ -2939,14 +2939,11 @@ impl Editor {
                 p.push(path_elem(5));
                 let first = self.context(t).ok();
                 let to = self.get(&p, 4).and_then(|k4| calc::context(&k4)).or(first);
-                // W5 `0020` only exists on a formula that references a field.
-                let no_refs = calc::compile(&formula, to.unwrap_or(0), &names)
-                    .is_ok_and(|c| c.fields.is_empty());
                 FieldType::Calculated {
                     formula,
                     stored: x.stored(),
                     context: to.filter(|c| Some(*c) != first),
-                    skip_empty: x.auto_always_evaluate() || no_refs,
+                    skip_empty: !x.always_evaluate(),
                 }
             }
             FieldKind::Summary => {
@@ -2987,7 +2984,7 @@ impl Editor {
                     None
                 },
                 replace_existing: x.auto_overwrite(),
-                always_evaluate: x.auto_always_evaluate(),
+                always_evaluate: x.always_evaluate(),
                 prohibit_modification: x.prohibit_modification(),
             },
             validation: ValidationSpec {
@@ -3151,14 +3148,13 @@ impl Editor {
                 options[8] &= !0xA0;
             }
         }
-        // SCH-03 §2.4: W5 `0020`, « Pas de calcul si toutes les rubriques
-        // de la formule sont vides », only on a formula that references a field.
-        if let (FieldType::Calculated { skip_empty, .. }, Some(c)) = (&spec.field_type, &main) {
-            // (Or calls a custom function, which may read one: AE22.)
-            if *skip_empty && (!c.fields.is_empty() || calc::calls_custom(&c.tokens)) {
-                options[11] |= 0x20;
-            } else {
+        // SCH-03 v1.14 §2.4: W5 `0020` while « Pas de calcul si toutes les
+        // rubriques de la formule sont vides » is unticked.
+        if let FieldType::Calculated { skip_empty, .. } = &spec.field_type {
+            if *skip_empty {
                 options[11] &= !0x20;
+            } else {
+                options[11] |= 0x20;
             }
         }
         // Its index stays when nothing it is made from changes: type,

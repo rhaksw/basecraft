@@ -203,14 +203,7 @@ fn related_count_with_skip_if_empty_counts() {
         ..FieldSpec::new("KidCount", DataType::Number)
     };
     let n = db.add_field(&mut file, p, &spec).unwrap();
-    assert!(
-        db.tables[0]
-            .field(n)
-            .unwrap()
-            .def
-            .store_options()
-            .skip_if_refs_empty()
-    );
+    assert!(!db.tables[0].field(n).unwrap().def.always_evaluate());
     for v in ["1", "2"] {
         let r = db.new_record(p).unwrap();
         db.set_values(p, r, &[(id, v.into())]);

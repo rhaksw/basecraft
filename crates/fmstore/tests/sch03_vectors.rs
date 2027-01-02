@@ -547,7 +547,7 @@ fn vectors() -> Vec<Vector> {
                 o.0[3] |= 0x0008;
                 o
             },
-            |o| o.unstored() && o.word(4) & 0x0008 != 0 && !o.skip_if_refs_empty(),
+            |o| o.unstored() && o.word(4) & 0x0008 != 0 && !o.always_evaluate(),
             &none,
             calc,
         ),
@@ -1052,8 +1052,8 @@ fn ops() -> Vec<Op> {
             0x0100,
         ),
         (
-            Options::with_skip_if_refs_empty,
-            Options::skip_if_refs_empty,
+            Options::with_always_evaluate,
+            Options::always_evaluate,
             5,
             0x0020,
         ),

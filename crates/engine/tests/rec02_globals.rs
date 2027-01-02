@@ -297,7 +297,7 @@ fn rec02_held_global_while_typing() {
 }
 
 /// v1.3 K01–K06: `kU` = `t & "zz"`, unstored, with « Ne pas évaluer si
-/// toutes les rubriques référencées sont vides » (W5 `0020`), beside
+/// toutes les rubriques référencées sont vides » (no W5 `0020`), beside
 /// `kU0` without it: where `t` is empty, `kU` has no value in every
 /// context.
 #[test]
@@ -322,8 +322,8 @@ fn rec02_do_not_evaluate_if_all_empty() {
         .iter_mut()
         .find(|f| f.id == ku)
         .unwrap();
-    f.def.options[11] |= 0x20;
-    assert!(f.def.store_options().skip_if_refs_empty());
+    f.def.options[11] &= !0x20;
+    assert!(!f.def.always_evaluate());
     g.db.recalc = Default::default();
     // Records 1 and 2 with `t` empty.
     for r in [0, 1] {

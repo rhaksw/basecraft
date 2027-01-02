@@ -1624,7 +1624,7 @@ pub(crate) mod tests {
                 } else {
                     assert_eq!(others, [1, 3]);
                     assert_eq!(found, [3, 1, 0, 2, 4], "hidden records last");
-                    assert_eq!(got.0, "!?", "the calculation of an empty record");
+                    assert_eq!(got.0, "?", "an empty record, its calculation too");
                     assert_eq!(got.1, "0");
                     assert_eq!(got.2.1, "60");
                     assert_eq!(text(&db, sql, 1), "Bob \"B\",Paris/Di,Oslo");

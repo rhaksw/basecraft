@@ -1449,8 +1449,7 @@ impl Database {
                             || o.def.stored() != f.def.stored()
                             || o.def.global() != f.def.global()
                             || repetitions(o) != repetitions(f)
-                            || o.def.store_options().skip_if_refs_empty()
-                                != f.def.store_options().skip_if_refs_empty()
+                            || o.def.always_evaluate() != f.def.always_evaluate()
                     })
                 })
                 .map(|f| f.id)
@@ -2679,7 +2678,7 @@ impl Database {
                 ctx.of_field = true;
                 ctx.pending = self.later(table, field);
                 let (mut skip, mut drops) = (false, false);
-                if f.def.store_options().skip_if_refs_empty() {
+                if !f.def.always_evaluate() {
                     let (refs, elsewhere) = self.skip_refs(table, field);
                     drops = !refs.is_empty();
                     skip = ctx.all_empty(&refs);
@@ -4592,7 +4591,7 @@ impl Database {
         let _file = access::ForFile::enter();
         // (Not those of the scope below, which has `Self`.)
         let none = Scope::default();
-        let skip = !f.def.auto_always_evaluate()
+        let skip = !f.def.always_evaluate()
             && RecordContext::new(self, table, f.context, Some(record), &none, None)
                 .all_empty(&auto.refs);
         if skip && !auto.elsewhere {

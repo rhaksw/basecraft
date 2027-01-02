@@ -161,11 +161,7 @@ fn glb() -> Vec<u8> {
     // kG = gT & "!", asked stored; kL asked « Non mémorisé » (W4 000A as
     // FileMaker wrote it).
     assert_eq!(
-        add(
-            "kG",
-            calc(Options::PLAIN.with_skip_if_refs_empty(true)),
-            Some(&[u32::from(GT)])
-        ),
+        add("kG", calc(Options::PLAIN), Some(&[u32::from(GT)])),
         u32::from(KG)
     );
     let mut lo = Options::PLAIN;

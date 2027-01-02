@@ -4145,7 +4145,7 @@ fn describe(f: &engine::Field, fields: &[&engine::Field], db: &Database) -> Stri
                     l("remplace la valeur existante", "replaces existing value"),
                 ),
                 (
-                    calc && d.auto_always_evaluate(),
+                    calc && d.always_evaluate(),
                     l("Evaluation systématique", "Always evaluated"),
                 ),
                 (d.auto_lookup(), l("Référence externe", "Lookup")),

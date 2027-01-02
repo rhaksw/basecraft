@@ -148,9 +148,10 @@ flags! {
     last_visited / with_last_visited: 5 & 0x0010;
     /// W5 `0100`: *Entrées auto. non modifiables lors de la saisie*.
     prohibit_modification / with_prohibit_modification: 5 & 0x0100;
-    /// W5 `0020`, calculations: *Ne pas évaluer si toutes les rubriques
-    /// référencées sont vides*.
-    skip_if_refs_empty / with_skip_if_refs_empty: 5 & 0x0020;
+    /// W5 `0020`, calculations: « Evaluation systématique », *Ne pas évaluer
+    /// si toutes les rubriques référencées sont vides* unticked (SCH-03
+    /// v1.12 §2.1).
+    always_evaluate / with_always_evaluate: 5 & 0x0020;
     /// W7 `0008`.
     not_empty / with_not_empty: 7 & 0x0008;
     /// W7 `0010`.

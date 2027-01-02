@@ -205,7 +205,7 @@ impl Plan {
                     elsewhere: calc::parser::reads_elsewhere(src, &custom),
                     judges: calc::parser::judges_empty(src, &custom),
                     store: f.def.stored(),
-                    skip_empty: f.def.store_options().skip_if_refs_empty(),
+                    skip_empty: !f.def.always_evaluate(),
                     listed_unstored: false,
                 }
             });

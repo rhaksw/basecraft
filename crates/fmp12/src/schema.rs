@@ -291,12 +291,10 @@ impl Field {
     pub fn auto_last_visited(&self) -> bool {
         self.store_options().last_visited()
     }
-    /// W5 `0020` as BaseCraft reads it on an auto-enter calculation:
-    /// evaluate even when the referenced fields are empty. SCH-03 names
-    /// the same bit « do not evaluate if all referenced fields are empty »
-    /// on calculation fields (an open conflict), so it is read raw.
-    pub fn auto_always_evaluate(&self) -> bool {
-        self.bit(11, 5)
+    /// A calculation field or an auto-enter calculation is evaluated even
+    /// when all the fields it names are empty (SCH-03 v1.14 §2.4).
+    pub fn always_evaluate(&self) -> bool {
+        self.store_options().always_evaluate()
     }
     pub fn auto_overwrite(&self) -> bool {
         self.store_options().calc_replaces()

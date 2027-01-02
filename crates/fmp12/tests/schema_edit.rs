@@ -802,8 +802,8 @@ fn calculation_context_and_skip_empty_round_trip() {
         *context = Some(ito);
     }
     assert!(ed.set_field(c, f, &back).is_err());
-    // W5 0020: checked with a field referenced (O36), unchecked (O37),
-    // never on a formula without fields.
+    // W5 0020: clear with the option ticked (O36, AE34), set without it
+    // (O37, AE35).
     let mut on = FieldSpec::calculated("on", DataType::Text, "Name & 1");
     if let FieldType::Calculated { skip_empty, .. } = &mut on.field_type {
         *skip_empty = true;
@@ -831,9 +831,8 @@ fn calculation_context_and_skip_empty_round_trip() {
             .unwrap();
         u16::from_be_bytes([x.options[10], x.options[11]])
     };
-    assert_eq!(w5("on") & 0x0020, 0x0020);
-    assert_eq!(w5("off") & 0x0020, 0);
-    assert_eq!(w5("cx3") & 0x0020, 0);
+    assert_eq!(w5("on") & 0x0020, 0);
+    assert_eq!(w5("off") & 0x0020, 0x0020);
 }
 
 /// SCH-04 v1.5 §2.8, V22: occurrence `C` (of `fnd`, related to `fnd` on a

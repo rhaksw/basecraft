@@ -142,6 +142,7 @@ All notable changes to BaseCraft are listed here. The format follows
 - Create Data File on a file that is open gives error 300. Before, it emptied the file.
 - Execute FileMaker Data API: creating a record with `portalData` also creates its related records. Before, they were left out without a word.
 - The Cut, Copy, Paste and Clear steps take a container's file as a whole: it can be moved or copied to another container. Before, Cut and Paste were refused.
+- Calculation fields: « Do not evaluate if all referenced fields are empty » was read and written the wrong way round. In a file made by FileMaker, such a calculation gave a result where FileMaker leaves it empty, and the other way round. **Calculation fields made or changed with BaseCraft 0.1.6 or earlier have this option reversed: please check it in Manage Database.**
 - Sorted texts stand in the order that FileMaker gives them: letters with accents, tabs and line breaks, and texts longer than a hundred letters. Groups, subtotals, GetSummary and SortValues follow the same order. Thank you to [@rhaksw](https://github.com/rhaksw) (#188).
 - A pop-up menu whose list has the same value twice, with two values of the second field, is checked on the row that the field shows.
 - The Sort Records step follows the two boxes of its sort order: records kept in sorted order, and empty values last. Before, it ignored both.

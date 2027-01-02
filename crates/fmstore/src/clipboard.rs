@@ -500,7 +500,7 @@ impl Src<'_> {
                     // SCH-03 §2.9.
                     a.push((
                         "alwaysEvaluate",
-                        tf(o.skip_if_refs_empty()).into(),
+                        tf(o.always_evaluate()).into(),
                     ));
                 }
                 // SCH-03 v1.7 §2.11.
@@ -1753,7 +1753,7 @@ impl<'a> Paster<'a> {
                 o = o
                     .with_auto_calc(true)
                     .with_calc_replaces(is_true(auto, "overwriteExistingValue"))
-                    .with_skip_if_refs_empty(is_true(auto, "alwaysEvaluate"));
+                    .with_always_evaluate(is_true(auto, "alwaysEvaluate"));
             }
         }
         if kind == FieldKind::Calculation {
