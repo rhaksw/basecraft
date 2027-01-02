@@ -1650,8 +1650,9 @@ impl Out {
                 let Some(tt) = fonts.get(r.font).and_then(Option::as_ref) else {
                     continue;
                 };
-                for c in r.text.chars().filter(|c| !c.is_control()) {
-                    end += fp::run_advance(tt, r, c);
+                let drawn = |c: &char| !c.is_control() || *c == '\t';
+                for c in r.text.chars().filter(drawn) {
+                    end = fp::line_end(end, c, fp::run_advance(tt, r, c));
                     if c != ' ' {
                         last = end;
                     }

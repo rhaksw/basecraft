@@ -4462,6 +4462,8 @@ fn what_slides_left_is_as_wide_as_its_lines() {
         assert_eq!(after("", o), 10.0);
     }
     as_wide(&mut filled("one"), framed(field()), "one", 22.0);
+    // A tab leads to the stop half an inch further.
+    assert_eq!(after("\tone", field()), after("one", field()) + 36.0);
     assert_eq!(after("", framed(field())), 10.0);
     // Its lines break as in the layout.
     let long = "seven seven seven seven seven";
