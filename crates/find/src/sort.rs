@@ -164,7 +164,7 @@ const LINE_BREAKS: [char; 4] = ['\r', '\n', '\u{2028}', '\u{2029}'];
 /// word of its first line (§2.2: `@home`, `(home)` and `"home"` sort as
 /// `home`), in *Unicode* only spaces are passed over. A first line without
 /// any word is empty, whatever follows it.
-fn from_first_word(lang: Language, raw: &str) -> &str {
+pub fn from_first_word(lang: Language, raw: &str) -> &str {
     let line_break = |c| LINE_BREAKS.contains(&c);
     let passed = |c: char| match words::class(c) {
         _ if line_break(c) => false,

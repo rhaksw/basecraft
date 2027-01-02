@@ -512,6 +512,46 @@ pub fn typed_keys(text: &str, ty: DataType, el: &'static LocaleElements) -> Vec<
     vec![key]
 }
 
+/// The key of `text`, a value of type `ty` read in formats `el`, in the order
+/// FileMaker stores of a sorted record list (FORMAT.md §13): the index's, a
+/// text's from its first word on and with its accents. `down`: in descending
+/// order. `blank_last`: with empty values last. `None` for a text whose key
+/// is not known ([`fmcollate::stored_key`]).
+pub fn sorted_key(
+    text: &str,
+    (ty, lang): (DataType, fmcollate::Language),
+    el: &'static LocaleElements,
+    down: bool,
+    blank_last: bool,
+) -> Option<Key> {
+    let turned = |k: &[u8]| -> Key { k.iter().map(|b| if down { !b } else { *b }).collect() };
+    let whole = |k: &[u8]| match down {
+        true => [turned(k), vec![0xFF; 2]].concat(),
+        false => k.to_vec(),
+    };
+    let moment = |day: [u8; 3], us: i128| {
+        let seconds = seconds_key(if down { -us } else { us });
+        [turned(&day), seconds].concat()
+    };
+    let word = fmfind::sort::from_first_word(lang, text);
+    Some(match (typed_in(text, ty, el), ty) {
+        _ if word.is_empty() && blank_last => vec![0xFE, 0xFF, 0xFF],
+        _ if word.is_empty() => whole(&EMPTY_KEY),
+        (Some(Typed::Text(_)), _) => whole(&fmcollate::stored_key(lang, word)?),
+        (Some(Typed::Num(n)), _) if down => number_key(&n.value().neg()),
+        (Some(Typed::Num(n)), _) => number_key(n.value()),
+        (Some(Typed::Int(s)), DataType::Date) => moment(date_part(i64::try_from(s).ok()?), 0),
+        (Some(Typed::Int(us)), DataType::Time) => moment([0x80, 0, 0], us),
+        (Some(Typed::Int(us)), _) => {
+            let day = cal15::cal::DAY_MICROS;
+            let serial = i64::try_from(us.div_euclid(day) + 1).ok()?;
+            moment(date_part(serial), us.rem_euclid(day))
+        }
+        _ if blank_last => INVALID_KEY.to_vec(),
+        _ => whole(&INVALID_KEY),
+    })
+}
+
 /// REC-04 §2.5: the keys of a record whose `ty` field goes from
 /// repetitions `old` to `new` (repetition → text). The value written
 /// last wins: 🔸 within one write, the highest changed repetition with a

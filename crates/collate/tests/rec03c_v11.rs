@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use Language::*;
-use fmcollate::{Language, index_key, sort_accents, sort_key};
+use fmcollate::{Language, index_key, sort_accents, sort_key, stored_key};
 
 fn hex(s: &str) -> Vec<u8> {
     let s: String = s.split_whitespace().collect();
@@ -214,5 +214,87 @@ fn every_composition_has_a_key_where_its_parts_have() {
                 "{l:?} {line}: {whole:?}, parts {a:?} {b:?}"
             );
         }
+    }
+}
+
+/// The keys of sorted record lists (FORMAT.md §13), stored by FileMaker Pro
+/// 26.0.1 for records of an invented file sorted by a text in each language.
+#[test]
+fn sorted_lists() {
+    for (l, s, k) in [
+        (
+            Default,
+            "Straße",
+            "01 1410 1433 13DA 120F 1410 1410 126B 0000 01010101013A0101",
+        ),
+        (Default, "l'eau", "01 1330 02EE 126B 120F 1453 0000"),
+        (Default, "é\ra", "01 126B 0205 120F 0000 01130101"),
+        (
+            Default,
+            "😀 smile",
+            "01 FFE1 F600 020A 1410 135F 12EC 1330 126B 0000",
+        ),
+        (English, "Élan", "01 126B 1330 120F 136D 0000 0113010101"),
+        (English, "coté", "01 123D 138E 1433 126B 0000 0101010113"),
+        (French, "coté", "01 123D 138E 1433 126B 0000 1301010101"),
+        // An `ä` is `ae` in German, which then comes after it.
+        (German, "ärlig", "01 120F 126B 13DA 1330 12EC 12B0 0000"),
+        (
+            German,
+            "aeble",
+            "01 120F 126B 1225 1330 126B 0000 010102010101",
+        ),
+        (
+            GermanDictionary,
+            "ärlig",
+            "01 120F 13DA 1330 12EC 12B0 0000 012801010101",
+        ),
+        // Letters with a weight of their own, alone or beside another one.
+        (Spanish, "ñu", "01 136E 1453 0000"),
+        (Danish, "æe", "01 14AE 126B 0000"),
+        (Danish, "äe", "01 14AE 126B 0000 010301"),
+        (Danish, "őe", "01 14AF 126B 0000 010401"),
+        (Icelandic, "øe", "01 14E2 126B 0000 010201"),
+        (Finnish, "øe", "01 14B0 126B 0000 010301"),
+        (Swedish, "weé", "01 147B 126B 126B 0000 0102010113"),
+        (SwedishCustom, "weé", "01 148D 126B 126B 0000 01010113"),
+        (Estonian, "weé", "01 147B 126B 126B 0000 02010113"),
+        (Latvian, "gyár", "01 12B0 1304 120F 13DA 0000 0102011301"),
+        (Lithuanian, "čaj", "01 124F 124F 120F 1305 0000 02020101"),
+        (Turkish, "İzmir", "01 12EC 14AD 135F 12EC 13DA 0000"),
+        // Two letters that sort as one.
+        (Danish, "aae", "01 14B0 126B 0000 010301"),
+        (Czech, "Che", "01 12D4 126B 0000"),
+        (SpanishTraditional, "llama", "01 1331 120F 135F 120F 0000"),
+        (SpanishTraditional, "Che", "01 123D 12D3 126B 0000"),
+        (Unicode, "rosé", "01 0072 006F 0073 00E9"),
+    ] {
+        assert_eq!(stored_key(l, s), Some(hex(k)), "{l:?} {s}");
+    }
+    // A long text's key ends at 201 bytes, its accents with it. In French,
+    // where the accents stand backwards, at 200.
+    let end = |l, (n, e): (usize, &str)| {
+        let s = format!("{e}{}", "a".repeat(n));
+        let (a, b) = (
+            stored_key(l, &s).unwrap(),
+            s.chars().rev().collect::<String>(),
+        );
+        (a.len(), stored_key(l, &b).unwrap().len())
+    };
+    assert_eq!(end(Default, (94, "é")), (201, 193));
+    assert_eq!(end(French, (94, "é")), (193, 200));
+    for l in [Default, French] {
+        assert_eq!(end(l, (98, "")), (199, 199));
+        assert_eq!(end(l, (98, "é")), (201, 201));
+        assert_eq!(end(l, (102, "")), (201, 201));
+    }
+    // Not known: some languages' keys, some characters'.
+    for (l, s) in [
+        (Hungarian, "a"),
+        (Catalan, "ŀ"),
+        (Default, "𠀀"),
+        (Default, "a\u{2028}"),
+    ] {
+        assert_eq!(stored_key(l, s), None, "{l:?} {s}");
     }
 }
