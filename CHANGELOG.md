@@ -104,7 +104,6 @@ All notable changes to BaseCraft are listed here. The format follows
 - A saved find is no longer lost when you close the file without changing anything else.
 - Edit Saved Finds: Cancel undoes everything done in the window, and long lists scroll.
 - Each account has its own saved finds, as in FileMaker. Those saved with BaseCraft 0.1.6 or older are given to every account.
-- A find made by a script is saved for the table it searched.
 - Finds understand the "…" sign that the operators menu inserts, and English day names.
 - Snapshot links work for files on a network share and keep the sort options. A file that is not on the disk no longer gives a broken link.
 - Table View: a field from a second occurrence of the same table shows the related record, and can no longer be edited as if it belonged to the current one. Column totals are exact.
