@@ -1838,8 +1838,16 @@ fn columns_added_in_modify_table_view_stay() {
 fn a_merged_field_keeps_its_column() {
     let (bytes, i, l) = tabled();
     let mut h = opened_on(bytes, l);
-    let merged = fmp12::layouts::merge_ref_text(i.big.1, i.total, false);
-    in_layout_mode(&mut h, i.total, |ds| {
+    only_merged(&mut h, (i.big.1, i.total));
+    in_layout_mode(&mut h, i.amount, |ds| ds.delete_selection());
+    assert_eq!(written(&h, l), [i.name, i.total]);
+}
+
+/// Puts a text that merges `field` (occurrence, field) in the place of its
+/// object.
+fn only_merged(h: &mut Harness<'_, App>, (to, field): (u32, u32)) {
+    let merged = fmp12::layouts::merge_ref_text(to, field, false);
+    in_layout_mode(h, field, |ds| {
         let text = LayoutObject {
             id: 900,
             kind: 2,
@@ -1850,8 +1858,22 @@ fn a_merged_field_keeps_its_column() {
         ds.layout.objects.push(text);
         ds.delete_selection();
     });
-    in_layout_mode(&mut h, i.amount, |ds| ds.delete_selection());
-    assert_eq!(written(&h, l), [i.name, i.total]);
+}
+
+/// That column shows, with the field's values, on the screen and on paper.
+#[test]
+fn a_merged_fields_column_shows() {
+    let (bytes, i, l) = tabled();
+    let mut h = opened_on(bytes, l);
+    let before = columns(&h);
+    only_merged(&mut h, (i.big.1, i.amount));
+    assert_eq!(columns(&h), before);
+    assert!(drawn(&h).iter().any(|t| t.0 == "42"));
+    let pdf = h.state_mut().pdf_bytes_as(None, &Default::default());
+    let printed = fmstore::pdf::text::text(&pdf.unwrap());
+    for text in ["Amount", "42"] {
+        assert!(printed.contains(text), "{text}");
+    }
 }
 
 /// Clicks the `name` of kind `role`. (*Add Fields* is as big as the window

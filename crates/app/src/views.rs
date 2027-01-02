@@ -133,11 +133,17 @@ fn column(layout: &Layout, field: (u32, u32)) -> Option<&Column> {
 
 /// The fields of `layout`'s table (occurrence, field), the hidden ones too:
 /// in the file's order, then the others of the form ([`form_fields`]).
+///
+/// Measured in FileMaker Pro 26.0.1: the file's column of a field that only a
+/// text of the body merges shows, with the field's values. A table the file
+/// does not keep has one too, but its cells stay empty: it is left out here.
 fn table_fields(d: &Doc, layout: &Layout) -> Vec<(u32, u32)> {
     let form = form_fields(layout);
+    let body = std::cell::LazyCell::new(|| body_fields(layout));
     let exists = |(to, f)| d.db.table_of(to).is_some_and(|t| t.field(f).is_some());
-    let kept = layout.table.columns.iter();
-    let kept = kept.filter(|c| form.contains(&c.field) || c.added && exists(c.field));
+    let kept = layout.table.columns.iter().filter(|c| {
+        form.contains(&c.field) || (c.added || body.contains(&c.field)) && exists(c.field)
+    });
     let mut seen = BTreeSet::new();
     (kept.map(|c| c.field).chain(form.iter().copied()))
         .filter(|f| seen.insert(*f))
