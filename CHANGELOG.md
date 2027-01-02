@@ -104,6 +104,7 @@ All notable changes to BaseCraft are listed here. The format follows
 - A saved find is no longer lost when you close the file without changing anything else.
 - Edit Saved Finds: Cancel undoes everything done in the window, and long lists scroll.
 - Each account has its own saved finds, as in FileMaker. Those saved with BaseCraft 0.1.6 or older are given to every account.
+- FileMaker shows and runs the finds you save in BaseCraft; before, they were empty there. In a file from an older version, the next find you perform or save corrects the others.
 - Finds understand the "…" sign that the operators menu inserts, and English day names.
 - Snapshot links work for files on a network share and keep the sort options. A file that is not on the disk no longer gives a broken link.
 - Table View: a field from a second occurrence of the same table shows the related record, and can no longer be edited as if it belonged to the current one. Column totals are exact.
@@ -147,6 +148,7 @@ All notable changes to BaseCraft are listed here. The format follows
 - Custom menus made by older versions of FileMaker are read, sub-menus included. Save a Copy as XML works with these menus and with scripts of such files, and no longer writes characters that XML can't hold (Günter Borg).
 - Printed texts: a tab leads to the next stop, every half inch; spaces typed at the end of a line keep a label away from its field; every width of condensed and extended text is followed; and a text with merge fields wraps at its own width, on the screen too. Thank you to [@rhaksw](https://github.com/rhaksw) (#189, #190, #191, #192).
 - Lines break where FileMaker breaks them: after hyphens, commas and periods too, and no longer inside a word such as Mary-Jane. Texts with styles and the labels of buttons follow too. Thank you to [@rhaksw](https://github.com/rhaksw) (#193, #196).
+- On the screen, a tab leads to the next half inch, as in FileMaker and on paper, also while you type in a field. Thank you to [@rhaksw](https://github.com/rhaksw) (#197).
 - On a Mac, the lines under and through a printed text, and the color behind it, stand where FileMaker prints them. Thank you to [@rhaksw](https://github.com/rhaksw) (#194).
 - Sorted texts stand in the order that FileMaker gives them: letters with accents, tabs and line breaks, and texts longer than a hundred letters. Groups, subtotals, GetSummary and SortValues follow the same order. Thank you to [@rhaksw](https://github.com/rhaksw) (#188).
 - A pop-up menu whose list has the same value twice, with two values of the second field, is checked on the row that the field shows.
