@@ -202,22 +202,56 @@ fn the_pointer_and_the_arrows_find_the_lines() {
     assert_eq!(drawn(&h), lines);
 }
 
+/// The letters `of` the notes field's value in red.
+fn in_red(app: &mut App, of: std::ops::Range<u32>) {
+    let d = app.doc.as_mut().unwrap();
+    let (t, f) = nom(d);
+    let text = d.db.table(t).unwrap().raw(0, f).unwrap().clone();
+    let style = |rgba, set| {
+        let mut style = fmstore::styled::CharStyle::plain(12, rgba);
+        style.set_mask(set);
+        style
+    };
+    let plain = style([0, 0, 0, 255], 0);
+    let red = style([200, 0, 0, 255], fmstore::styled::mask::COLOR);
+    let mut value = engine::Styled::plain(&text);
+    value.chars = vec![(0, plain), (of.start, red), (of.end, plain)];
+    d.db.set_styled(t, 0, engine::rep_key(f, 1), Some(value));
+}
+
 /// Lines that end after a hyphen, without a space: they stay when the field
 /// is entered, and a click, the arrows and typed text find them.
 #[test]
 fn lines_without_spaces_are_entered_as_drawn() {
-    let text = "rose-tulip-lily-daisy-iris-poppy-aster-phlox-sage";
-    let mut h = run(notes(text, 130.0, |_| {}));
+    for text in [
+        "rose-tulip-lily-daisy-iris-poppy-aster-phlox-sage",
+        // (egui would break this one after its spaces.)
+        "rose and tulip-lily-daisy, iris-poppy and aster-phlox-sage",
+    ] {
+        let plain = entered(text, |_| {});
+        assert!(plain[0].iter().any(|l| l.ends_with('-')), "{plain:?}");
+        // Words in another color, over the end of a line, change none of this.
+        assert_eq!(entered(text, |app| in_red(app, 5..22)), plain);
+    }
+}
+
+/// The words of the lines of `text`, before and after more are typed.
+fn entered(text: &str, change: impl Fn(&mut App)) -> [Vec<String>; 2] {
+    let mut app = notes(text, 130.0, |_| {});
+    change(&mut app);
+    let mut h = run(app);
     let before = drawn(&h);
     let words: Vec<_> = before.iter().map(|l| l.0.clone()).collect();
-    assert_eq!(words.concat(), text);
-    let others = &words[..words.len() - 1];
-    assert!(
-        others.len() >= 2 && others.iter().all(|l| l.ends_with('-')),
-        "{words:?}"
-    );
-    let second = words[0].len();
-    let third = second + words[1].len();
+    // Where each line begins ([`drawn`] leaves out the space at its end).
+    let (mut starts, mut end) = (Vec::new(), 0);
+    for line in &words {
+        let at = end + text[end..].find(line.as_str()).unwrap();
+        assert!(at <= end + 1, "{words:?}");
+        starts.push(at);
+        end = at + line.len();
+    }
+    assert!(end == text.len() && starts.len() > 2, "{words:?}");
+    let (second, third) = (starts[1], starts[2]);
     click(&mut h, &words[1]);
     assert_eq!(selected(&h), (second, second));
     assert_eq!(drawn(&h), before);
@@ -241,6 +275,7 @@ fn lines_without_spaces_are_entered_as_drawn() {
         values(&h, "Bills", "Nom")[0],
         format!("{a}moss-{b}-mint-thyme")
     );
+    [words, lines.into_iter().map(|l| l.0).collect()]
 }
 
 /// A text of one line that gets a second one: both stay when it is left.

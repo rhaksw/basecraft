@@ -391,6 +391,84 @@ pub fn line_height(lk: &Look) -> f64 {
     line(lk.family.as_deref(), lk.bold, lk.italic, size).map_or(pdf::LEADING * size, |l| l.height())
 }
 
+/// Words of a text with their family list, size and faces
+/// ([`fmp12::layouts::face`]).
+pub struct Words<'a> {
+    pub text: &'a str,
+    pub family: Option<String>,
+    pub size: f32,
+    pub faces: u16,
+}
+
+impl Words<'_> {
+    /// Whether they are bold, and italic.
+    fn style(&self) -> (bool, bool) {
+        use fmp12::layouts::face::{BOLD, ITALIC};
+        (self.faces & BOLD != 0, self.faces & ITALIC != 0)
+    }
+
+    /// The space between their letters that makes them as wide as FileMaker
+    /// draws them condensed or extended: 90 % or 110 % of the width.
+    pub fn apart(&self) -> f32 {
+        let wider = if self.faces & pdf::FACE_CONDENSED != 0 {
+            -0.1
+        } else if self.faces & pdf::FACE_EXTENDED != 0 {
+            0.1
+        } else {
+            return 0.0;
+        };
+        let (bold, italic) = self.style();
+        let own = face(self.family.as_deref(), bold, italic);
+        let all = TrueType::parse(&own.data)
+            .map_or(0.0, |t| t.width(self.text, f64::from(self.size)) as f32);
+        wider * all / self.text.chars().count().max(1) as f32
+    }
+}
+
+/// How many characters each line of a text in several styles has, broken in
+/// `width` points where [`render`] breaks a plain one. (Control characters
+/// other than a tab are not drawn, and not counted.)
+pub fn broken(words: &[Words<'_>], width: f32) -> Vec<usize> {
+    let mut fonts: Vec<Arc<Font>> = Vec::new();
+    let mut runs = Vec::new();
+    for w in words {
+        let (bold, italic) = w.style();
+        let own = face(w.family.as_deref(), bold, italic);
+        let tt = TrueType::parse(&own.data);
+        let has = |c| tt.as_ref().is_none_or(|t| t.glyph(c) != 0);
+        for (other, text) in print::fonts::pieces(w.text, has, bold, italic) {
+            let f = other.map_or_else(|| own.clone(), |f| face(Some(&f), bold, italic));
+            let known = fonts.iter().position(|u| Arc::ptr_eq(u, &f));
+            let font = known.unwrap_or_else(|| {
+                fonts.push(f);
+                fonts.len() - 1
+            });
+            runs.push(pdf::Run {
+                face: w.faces,
+                ..pdf::Run::new(&text, font, f64::from(w.size))
+            });
+        }
+    }
+    let faces: Vec<_> = fonts.iter().map(|f| TrueType::parse(&f.data)).collect();
+    let advance = |r: &pdf::Run, c: char| {
+        let tt = faces.get(r.font).and_then(Option::as_ref);
+        tt.map_or(0.0, |tt| pdf::run_advance(tt, r, c))
+    };
+    let block = pdf::TextBlock {
+        bounds: Bounds {
+            top: 0.0,
+            left: 0.0,
+            bottom: 0.0,
+            right: f64::from(width),
+        },
+        runs,
+        align: Align::Left,
+        wrap: true,
+    };
+    let lines = pdf::wrap_runs_split(&block, advance, true);
+    lines.iter().map(Vec::len).collect()
+}
+
 /// The width of `text` on one line in `lk`'s font.
 pub fn one_line_width(lk: &Look, text: &str) -> f64 {
     let size = f64::from(lk.font_size.max(4.0));
