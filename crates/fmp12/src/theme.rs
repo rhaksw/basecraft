@@ -50,7 +50,8 @@ pub mod prop {
     pub const FONT_FAMILY: u32 = 64;
     /// `Enum`: 1 normal, 2 bold.
     pub const FONT_WEIGHT: u32 = 65;
-    /// `font-stretch`, `Enum`: 2 wider, 3 narrower.
+    /// `font-stretch`, `Enum`: 1 normal, 2 wider, 3 narrower, then from 4,
+    /// the narrowest, to 11, the widest, with 8 in the middle.
     pub const FONT_STRETCH: u32 = 66;
     /// `Enum`: 1 normal, 2 italic.
     pub const FONT_STYLE: u32 = 67;
