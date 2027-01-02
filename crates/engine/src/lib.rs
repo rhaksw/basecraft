@@ -7056,6 +7056,41 @@ pub(crate) mod tests {
         assert_eq!(ev(&[CITY], "GetSummary ( People::Total ; City )"), "40");
     }
 
+    /// FileMaker Pro 26.0.1 on a Mac: texts that sort alike are one group,
+    /// such as `izmir` and `İzmir` in a Turkish field.
+    #[test]
+    fn get_summary_groups_what_sorts_alike() {
+        let mut db = sample();
+        summary_field(&mut db, fmp12::schema::SummaryOp::Total, AMOUNT);
+        let t = &mut db.tables[0];
+        let words = ["izmir", "İzmir", "IZMIR", "İZMİR", "ısı"];
+        for (r, word) in t.records.iter_mut().zip(words) {
+            r.values.insert(CITY, word.into());
+        }
+        let city = t.fields.iter_mut().find(|f| f.id == CITY).unwrap();
+        let turkish = fmfind::Language::Turkish.w3().unwrap();
+        city.def.options.resize(6, 0);
+        city.def.options.extend(turkish.to_be_bytes());
+        let mut found = vec![0, 1, 2, 3, 4];
+        sort(&db, T, &mut found, &[(CITY, Order::Ascending)]);
+        assert_eq!(found, [4, 2, 0, 1, 3]);
+        let scope = Scope {
+            found: Some(FoundSet {
+                table: T,
+                records: &found,
+                sort: &by(&[CITY]),
+            }),
+            self_value: None,
+        };
+        let total = |r: &usize| {
+            let src = "GetSummary ( Total ; City )";
+            let v = db.eval_source_in(src, T, T, Some(*r), &scope);
+            v.unwrap().to_text()
+        };
+        let totals: Vec<_> = found.iter().map(total).collect();
+        assert_eq!(totals, ["", "30", "70", "70", "70"]);
+    }
+
     /// LAY-09 §2.4, MF03: a field written with its occurrence shows it.
     #[test]
     fn merge_names_keep_the_occurrence_written() {

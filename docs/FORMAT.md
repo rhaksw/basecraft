@@ -2227,18 +2227,26 @@ nothing in the file tells the formats of those values: it is read as en-US.
   ids. In key 255 a node names the key that leads to it: the number of its
   node, the length of K (one byte) and K (`01 01 03 80 02 21`: 10 in node 1).
 
-  The sort keys, by what FileMaker Pro 26.0.1 stored of 13 000 values (a
+  The sort keys, by what FileMaker Pro 26.0.1 stored of 14 000 values (a
   repeating field's is that of repetition 1):
   * a number's is that of the index (REC-04 §2.2), a timestamp's too; a date
     is a timestamp at 0:00:00 (its date part and `80 00`), a time one with the
     date part `80 00 00`; `01` for an empty value, `FE FF` for an invalid one;
   * a text's starts at its first word: `01` and the weights of the sort
     (REC-03c §2.7), a double letter as one (`ch` in Czech `12 D4`, one more
-    than `h`), a line break as `02 05`; then `00 00` and, unless there is none,
+    than `h`), a line break as `02 05` (a line feed as `02 02`, U+2028 and
+    U+2029 as `02 08` and `02 09`); then `00 00` and, unless there is none,
     the accents of *Par défaut* in every language, in *French* from the last
     letter to the first. A letter of the language's own alphabet has no
     accent, except next to one of the same weight (`ä` is `æ` with `03` in
-    Danish). The key is cut at 201 bytes, at 200 among French accents;
+    Danish); `l·l` and `ŀl` in Catalan are `ll`, the first `l` with `02`. The
+    key is cut at 201 bytes, at 200 among French accents;
+  * a private character, or one that FileMaker does not know, has the weight
+    `FF E0` plus its plane, then the rest of its number (U+E000
+    `FF E0 E0 00`, 😀 `FF E1 F6 00`, U+30000 `FF E3`), an ideograph from
+    U+20000 to U+2B81F its surrogates, the first one less `16 C0` (U+20BB7
+    `C1 82 DF B7`). 🔍 Other characters above U+FFFF have weights of their own
+    (U+10000 `31 48`) or none (musical signs);
   * in descending order, a text's bytes are turned round (`FF` − b), as are
     those of the two keys without a value, and `FF FF` follows; a number's key
     is that of its opposite; of a date or a time the date part is turned round
@@ -2270,7 +2278,8 @@ nothing in the file tells the formats of those values: it is read as en-US.
   without key 2 and `.[8]`: "Semi-sorted" records, those sorted by a related
   field, by a value list or by a summary field, and those sorted by a text in
   Croatian, Greek (mixed), Hungarian, Japanese, Korean, Persian, Thai or
-  Vietnamese. An occurrence given another table loses its list.
+  Vietnamese, or by one that holds a character above U+FFFF, except emoji and
+  mathematical letters. An occurrence given another table loses its list.
 
 **Id sets** (REC-01 v1.2 §2.3, REC-03a §2.2; also the postings of an
 index): any number of entries, in key order, never overlapping. Each is

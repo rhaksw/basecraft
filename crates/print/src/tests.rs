@@ -659,6 +659,35 @@ fn running_totals_in_bodies_and_sub_summaries() {
     assert_eq!(body, ["40", "60", "70", "100", "100"]);
 }
 
+/// Texts that sort alike are one group of a report too: `izmir`, `İzmir` and
+/// `İZMİR` in a Turkish field, but not `IZMIR`.
+#[test]
+fn a_sub_summary_covers_what_sorts_alike() {
+    let mut db = db(&[
+        ("Ada", "izmir", "10"),
+        ("Bob", "İzmir", "20"),
+        ("Cy", "IZMIR", "30"),
+        ("Di", "İZMİR", "40"),
+    ]);
+    let city = &mut db.tables[0].fields[1].def.options;
+    city.resize(6, 0);
+    city.extend(
+        engine::fmfind::Language::Turkish
+            .w3()
+            .unwrap()
+            .to_be_bytes(),
+    );
+    let found = sorted(&db);
+    let sort = [(CITY, Order::Ascending).into()];
+    let layout = &db.layouts[0];
+    let pages = paginate(&db, layout, &found, &sort, &Paper::letter());
+    let totals: Vec<_> = (pages[0].bands.iter())
+        .filter(|b| layout.parts[b.part].kind == part::LEADING_SUB_SUMMARY)
+        .map(|b| field_text(&db, layout, &found, &sort, b, TOTAL))
+        .collect();
+    assert_eq!(totals, ["30", "70"]);
+}
+
 /// PRT-D2 R9 (V23): the current record alone, with no sub-summary in a
 /// sorted found set, and in each part; its totals cover the found set.
 #[test]
