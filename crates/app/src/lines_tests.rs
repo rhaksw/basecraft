@@ -202,6 +202,47 @@ fn the_pointer_and_the_arrows_find_the_lines() {
     assert_eq!(drawn(&h), lines);
 }
 
+/// Lines that end after a hyphen, without a space: they stay when the field
+/// is entered, and a click, the arrows and typed text find them.
+#[test]
+fn lines_without_spaces_are_entered_as_drawn() {
+    let text = "rose-tulip-lily-daisy-iris-poppy-aster-phlox-sage";
+    let mut h = run(notes(text, 130.0, |_| {}));
+    let before = drawn(&h);
+    let words: Vec<_> = before.iter().map(|l| l.0.clone()).collect();
+    assert_eq!(words.concat(), text);
+    let others = &words[..words.len() - 1];
+    assert!(
+        others.len() >= 2 && others.iter().all(|l| l.ends_with('-')),
+        "{words:?}"
+    );
+    let second = words[0].len();
+    let third = second + words[1].len();
+    click(&mut h, &words[1]);
+    assert_eq!(selected(&h), (second, second));
+    assert_eq!(drawn(&h), before);
+    key(&mut h, Key::ArrowDown);
+    assert_eq!(selected(&h).1, third);
+    key(&mut h, Key::ArrowUp);
+    assert_eq!(selected(&h).1, second);
+    key(&mut h, Key::ArrowLeft);
+    assert_eq!(selected(&h).1, second - 1);
+    key(&mut h, Key::ArrowRight);
+    typed(&mut h, "moss-");
+    let last = drawn(&h).pop().unwrap().0;
+    click(&mut h, &last);
+    key(&mut h, Key::End);
+    typed(&mut h, "-mint-thyme");
+    let lines = drawn(&h);
+    leave(&mut h);
+    assert_eq!(drawn(&h), lines);
+    let (a, b) = text.split_at(second);
+    assert_eq!(
+        values(&h, "Bills", "Nom")[0],
+        format!("{a}moss-{b}-mint-thyme")
+    );
+}
+
 /// A text of one line that gets a second one: both stay when it is left.
 #[test]
 fn a_second_line_stays_where_it_was_typed() {
