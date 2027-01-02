@@ -296,7 +296,7 @@ pub struct Dialogs {
     find_session: sf::FindSession,
     /// The finds of the open file, read once per version of its bytes
     /// (the menu bar is built every frame).
-    finds_cache: std::cell::RefCell<Option<((usize, usize), sf::Finds)>>,
+    finds_cache: std::cell::RefCell<Option<((usize, usize, u32), sf::Finds)>>,
     /// Values of the current record before its first change (Revert).
     pub(crate) snapshot: Option<(u32, usize, engine::Record)>,
     /// The Sort dialog a script opened was closed: OK or not.
@@ -698,18 +698,27 @@ impl App {
         self.m5.save_id = None;
     }
 
-    /// FND-08: the finds stored in the open file (node `02/5d/10`).
+    /// The account whose saved finds these are: each has its own (FND-08
+    /// §2.4.1).
+    fn finds_account(&self) -> u32 {
+        let d = self.doc.as_ref();
+        let session = d.and_then(|d| d.db.session());
+        session.map_or(sf::ADMIN, fmp12::security::Session::account_id)
+    }
+
+    /// FND-08: the open file's recent finds and the account's saved ones.
     pub(crate) fn finds(&self) -> sf::Finds {
         let Some(d) = self.doc.as_ref() else {
             return sf::Finds::default();
         };
         let b = d.file.bytes();
-        let key = (b.as_ptr() as usize, b.len());
+        let who = self.finds_account();
+        let key = (b.as_ptr() as usize, b.len(), who);
         let mut c = self.m5.finds_cache.borrow_mut();
         match c.as_ref() {
             Some((k, f)) if *k == key => f.clone(),
             _ => {
-                let f = sf::read_finds(b).unwrap_or_default();
+                let f = sf::read_finds(b, who).unwrap_or_default();
                 *c = Some((key, f.clone()));
                 f
             }
@@ -815,10 +824,10 @@ impl App {
 
     /// FND-08 §2.2: a find performed on occurrence `to` with `reqs` that
     /// found `found` records joins the recent finds at the top (an identical one moves
-    /// there); saved find `saved` moves there itself.
+    /// there), under the name of the saved find `saved` it was run from.
     pub(crate) fn remember_find(
         &mut self,
-        saved: Option<u32>,
+        saved: Option<&str>,
         to: u32,
         reqs: &[engine::Request],
         found: usize,
@@ -829,30 +838,34 @@ impl App {
         }
         let n = u32::try_from(found).unwrap_or(u32::MAX);
         let lay = fmstore::update::Layout::default();
-        let id = self.edit_finds(false, |b| match saved {
-            Some(id) => sf::run_saved_find(b, id, n, lay).map(|_| id),
-            None => sf::record_find(b, &stored, n, lay),
-        });
+        let id = self.edit_finds(false, |b| sf::record_find(b, &stored, n, saved, lay));
         if let Some(id) = id {
             self.m5.find_session.shown(id);
             self.keep_cleared_finds();
         }
     }
 
-    /// Records › Saved Finds › a saved or recent find: performed again.
-    pub fn run_find(&mut self, id: u32) {
-        let Some(f) = self.finds().finds.remove(&id) else {
+    /// Records › Saved Finds › a recent find, or a `saved` one: performed
+    /// again.
+    pub fn run_find(&mut self, id: u32, saved: bool) {
+        let mut all = self.finds();
+        let all = if saved {
+            &mut all.saved
+        } else {
+            &mut all.finds
+        };
+        let Some(f) = all.remove(&id) else {
             return;
         };
         let reqs = self.unstored(&f.requests);
-        if reqs.is_empty() || !self.commit_then(move |a| a.run_find(id)) {
+        if reqs.is_empty() || !self.commit_then(move |a| a.run_find(id, saved)) {
             return;
         }
         self.requests = reqs;
         self.req = 0;
         (self.request, self.omit) = self.requests[0].clone();
         self.mark_request();
-        self.perform_find_as(f.name.is_some().then_some(id));
+        self.perform_find_as(f.name);
     }
 
     /// *Effacer toutes les recherches récentes* (the file is not changed).
@@ -920,7 +933,8 @@ impl App {
     pub fn save_find(&mut self, name: &str) {
         let reqs = self.stored(self.layout_occurrence(), &self.app_requests());
         let lay = fmstore::update::Layout::default();
-        self.edit_finds(true, |b| sf::save_find(b, &reqs, 0, name, lay));
+        let who = self.finds_account();
+        self.edit_finds(true, |b| sf::save_find(b, who, &reqs, 0, name, lay));
     }
 
     /// View › View as Form / List / Table and the toolbar's buttons. The file
@@ -1542,16 +1556,17 @@ pouvez également modifier les critères qui seront enregistrés.",
                 let found = u32::try_from(found).unwrap_or(u32::MAX);
                 let name = name.trim().to_string();
                 let lay = fmstore::update::Layout::default();
+                let who = self.finds_account();
                 // Over the manager, its *OK* writes it.
                 match (self.m5.save_id.take(), &mut self.m5.finds_manager) {
                     (Some(id), Some(m)) => {
-                        sf::update_in(&mut m.now, id, &reqs, &name);
+                        sf::update_in(&mut m.now, who, id, &reqs, &name);
                     }
                     (None, Some(m)) => {
-                        m.sel = Some(sf::save_in(&mut m.now, &reqs, found, &name));
+                        m.sel = Some(sf::save_in(&mut m.now, who, &reqs, found, &name));
                     }
                     (_, None) => {
-                        self.edit_finds(true, |b| sf::save_find(b, &reqs, found, &name, lay));
+                        self.edit_finds(true, |b| sf::save_find(b, who, &reqs, found, &name, lay));
                     }
                 }
             }
@@ -1942,11 +1957,12 @@ pouvez également modifier les critères qui seront enregistrés.",
         let Some(mut m) = self.m5.finds_manager.take() else {
             return;
         };
+        let who = self.finds_account();
         let rows = self
             .doc
             .as_ref()
             .and_then(|d| sf::file_names(d.file.bytes()).ok())
-            .map(|names| sf::manager_rows(&sf::finds_of(&m.now), &m.order, &names))
+            .map(|names| sf::manager_rows(&sf::finds_of(&m.now, who), &m.order, &names))
             .unwrap_or_default();
         let mut done = None;
         let mut edit = None;
@@ -2054,7 +2070,7 @@ recherche enregistrée ou en modifier les critères de recherche.",
             .clicked()
                 && let Some(id) = sel
             {
-                sf::delete_in(&mut m.now, id);
+                sf::delete_in(&mut m.now, who, id);
             }
             if wpf::button(ui, b(503.0, 344.0, 75.0), t("OK"), true, false).clicked() {
                 done = Some(true);
@@ -2063,7 +2079,7 @@ recherche enregistrée ou en modifier les critères de recherche.",
                 done = Some(false);
             }
         });
-        let find = |m: &FindsManager, id| sf::finds_of(&m.now).finds.remove(&id);
+        let find = |m: &FindsManager, id| sf::finds_of(&m.now, who).saved.remove(&id);
         if let Some(f) = edit.and_then(|id| find(&m, id)) {
             self.m5.save_name = f.name;
             self.m5.save_selected = false;
@@ -2085,7 +2101,7 @@ recherche enregistrée ou en modifier les critères de recherche.",
                 .find(|n| !taken(n))
                 .unwrap_or_default();
             let found = f.found.unwrap_or(0);
-            m.sel = Some(sf::save_in(&mut m.now, &f.requests, found, &name));
+            m.sel = Some(sf::save_in(&mut m.now, who, &f.requests, found, &name));
         }
         match done {
             None => self.m5.finds_manager = Some(m),

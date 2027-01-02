@@ -20,7 +20,7 @@ use fmstore::records::{FieldInfo, create_record};
 use fmstore::runtime::{Calc, Runtime};
 use fmstore::savedfinds::{
     self as sf, FindSession, ManagerOrder, criteria_label, criterion_key, menu,
-    parse_criterion_key, read_finds, record_find, run_saved_find, save_find,
+    parse_criterion_key, read_finds, record_find, save_find,
 };
 use fmstore::scripts::{
     self, FieldRef, ScriptDef, Step, StoredRequest, create_script, empty_step, perform_find_with,
@@ -125,7 +125,7 @@ fn file() -> Vec<u8> {
 }
 
 fn labels(f: &[u8], s: &FindSession) -> Vec<String> {
-    menu(&ok(read_finds(f)), s)
+    menu(&ok(read_finds(f, sf::ADMIN)), s)
         .recent
         .into_iter()
         .map(|(_, l)| l)
@@ -180,17 +180,17 @@ fn fnd08_vectors() {
 
     // ---- R01, R02 ----
     let mut f = file();
-    let jean = ok(record_find(&mut f, &one("jean"), 3, lay()));
-    ok(record_find(&mut f, &one("Marie"), 3, lay()));
-    ok(record_find(&mut f, &one("dup"), 0, lay()));
+    let jean = ok(record_find(&mut f, &one("jean"), 3, None, lay()));
+    ok(record_find(&mut f, &one("Marie"), 3, None, lay()));
+    ok(record_find(&mut f, &one("dup"), 0, None, lay()));
     t.check(
         "R01 recent dup, Marie, jean",
         labels(&f, &s0) == ["dup", "Marie", "jean"],
         || format!("{:?}", labels(&f, &s0)),
     );
     t.check("R01 first id 80 24", jean == 164, || jean.to_string());
-    let again = ok(record_find(&mut f, &one("jean"), 3, lay()));
-    let fs = ok(read_finds(&f));
+    let again = ok(record_find(&mut f, &one("jean"), 3, None, lay()));
+    let fs = ok(read_finds(&f, sf::ADMIN));
     t.check(
         "R02 jean to the top, no duplicate",
         labels(&f, &s0) == ["jean", "dup", "Marie"] && again == jean && fs.finds.len() == 3,
@@ -201,12 +201,6 @@ fn fnd08_vectors() {
         val(&f, "02/5D/10/01/01") == Some(hex("02 8025"))
             && val(&f, "02/5D/10/01/03") == Some(hex("02 8024")),
         || format!("{:?}", fs.recent),
-    );
-
-    t.check(
-        "R02 run_saved_find on a missing id",
-        !ok(run_saved_find(&mut f, 9999, 0, lay())),
-        || "true".into(),
     );
 
     // ---- R03, R04 ----
@@ -222,7 +216,7 @@ fn fnd08_vectors() {
         criteria_label(&r04) == "jean; OU Marie",
         || criteria_label(&r04),
     );
-    let id4 = ok(record_find(&mut f, &r04, 6, lay()));
+    let id4 = ok(record_find(&mut f, &r04, 6, None, lay()));
     let e = format!(
         "02/5D/10/06/{}",
         x(&ok(fmstore::tables::key_number(id4).ok_or(())))
@@ -240,20 +234,20 @@ fn fnd08_vectors() {
     );
 
     // ---- R05: save ----
-    let fs = ok(read_finds(&f));
+    let fs = ok(read_finds(&f, sf::ADMIN));
     let proposed = criteria_label(&fs.finds[&id4].requests);
     t.check(
         "R05 proposed name is the label",
         proposed == "jean; OU Marie",
         || proposed.clone(),
     );
-    let saved = ok(save_find(&mut f, &r04, 6, "SF_Test", lay()));
-    let m = menu(&ok(read_finds(&f)), &s0);
-    let nk = x(&ok(fmstore::tables::key_number(saved).ok_or(())));
+    let saved = ok(save_find(&mut f, sf::ADMIN, &r04, 6, "SF_Test", lay()));
+    let m = menu(&ok(read_finds(&f, sf::ADMIN)), &s0);
     t.check(
         "R05 menu and 03 name",
         m.saved == [(saved, "SF_Test".to_string())]
-            && val(&f, &format!("02/5D/10/03/{nk}")) == Some(hex("091C050E3F292E"))
+            && saved == 1
+            && val(&f, "17/01/05/02/5D/0000/11/01/01") == Some(hex("091C050E3F292E"))
             && labels(&f, &s0)[0] == "jean; OU Marie",
         || format!("{m:?}"),
     );
@@ -266,12 +260,12 @@ fn fnd08_vectors() {
     let mut rt = ok(Runtime::new(f.clone(), lay(), T));
     rt.saved_find_steps.insert((p, number), saved);
     ok(rt.run(p, Value::empty(), &mut Eval));
-    let after = ok(read_finds(&rt.file));
+    let after = ok(read_finds(&rt.file, sf::ADMIN));
     t.check(
-        "R06 6 records, recent top SF_Test, not copied",
+        "R06 6 records, recent top SF_Test, an entry of its own",
         rt.found_count() == 6
             && labels(&rt.file, &s0)[0] == "SF_Test"
-            && after.finds.len() == ok(read_finds(&f)).finds.len(),
+            && after.finds.len() == ok(read_finds(&f, sf::ADMIN)).finds.len() + 1,
         || format!("{} {:?}", rt.found_count(), labels(&rt.file, &s0)),
     );
     t.check(
@@ -301,9 +295,12 @@ fn fnd08_vectors() {
         || format!("{rows:?}"),
     );
     let mut f = rt.file.clone();
-    ok(save_find(&mut f, &one("dup"), 0, "Alpha", lay()));
+    ok(save_find(&mut f, sf::ADMIN, &one("dup"), 0, "Alpha", lay()));
     let by = |o: &ManagerOrder| -> Vec<String> {
-        ok(sf::manager(&f, o)).into_iter().map(|r| r.name).collect()
+        ok(sf::manager(&f, sf::ADMIN, o))
+            .into_iter()
+            .map(|r| r.name)
+            .collect()
     };
     let custom = ManagerOrder::Custom(vec![saved + 1, saved]);
     t.check(
@@ -313,27 +310,33 @@ fn fnd08_vectors() {
             && by(&custom) == ["Alpha", "SF_Test"],
         || format!("{:?}", by(&ManagerOrder::Name)),
     );
-    // Supprimer (🔸): an unrun saved find goes; the list keeps the others.
+    // Supprimer: the name and the find go, the list keeps the others.
     let mut g = f.clone();
-    let gone = ok(sf::delete_saved_find(&mut g, saved + 1, lay()));
-    let left: Vec<String> = ok(sf::manager(&g, &ManagerOrder::default()))
+    let was = ok(sf::node(&g));
+    let mut now = was.clone();
+    let gone = sf::delete_in(&mut now, sf::ADMIN, saved + 1);
+    let again = sf::delete_in(&mut now, sf::ADMIN, saved + 1);
+    ok(sf::write_changes(&mut g, &was, &now, lay()));
+    let left: Vec<String> = ok(sf::manager(&g, sf::ADMIN, &ManagerOrder::default()))
         .into_iter()
         .map(|r| r.name)
         .collect();
     t.check(
         "M03 delete a saved find",
         gone && left == ["SF_Test"]
-            && !ok(read_finds(&g)).finds.contains_key(&(saved + 1))
-            && !ok(sf::delete_saved_find(&mut g, saved + 1, lay())),
+            && !ok(read_finds(&g, sf::ADMIN))
+                .saved
+                .contains_key(&(saved + 1))
+            && !again,
         || format!("{left:?}"),
     );
 
     // ---- R07: close and reopen ----
-    let before = ok(read_finds(&f));
+    let before = ok(read_finds(&f, sf::ADMIN));
     let reopened = ok(Runtime::new(f.clone(), lay(), T));
     t.check(
         "R07 both lists unchanged",
-        ok(read_finds(&reopened.file)) == before,
+        ok(read_finds(&reopened.file, sf::ADMIN)) == before,
         || "differs".into(),
     );
 
@@ -352,7 +355,7 @@ fn fnd08_vectors() {
         f == bytes && labels(&f, &FindSession::default()) == labels(&f, &s0),
         || "file".into(),
     );
-    let id = ok(record_find(&mut f, &one("new"), 0, lay()));
+    let id = ok(record_find(&mut f, &one("new"), 0, None, lay()));
     s.shown(id);
     t.check(
         "R08 a new find shows after clearing",
@@ -362,14 +365,14 @@ fn fnd08_vectors() {
 
     // ---- R09, menu 10 ----
     for i in 0..30 {
-        ok(record_find(&mut f, &one(&format!("f{i}")), 0, lay()));
+        ok(record_find(&mut f, &one(&format!("f{i}")), 0, None, lay()));
     }
-    let fs = ok(read_finds(&f));
+    let fs = ok(read_finds(&f, sf::ADMIN));
     let shown = labels(&f, &s0);
     t.check(
         "R09 24 kept, oldest removed, saved kept",
         fs.recent.len() == sf::KEEP
-            && fs.finds.len() == sf::KEEP + 2
+            && fs.finds.len() == sf::KEEP
             && fs.saved().count() == 2
             && val(&f, "02/5D/10/01/18").is_some()
             && val(&f, "02/5D/10/01/19").is_none(),
@@ -384,13 +387,13 @@ fn fnd08_vectors() {
     // ---- round trip of the tree ----
     let mut g = file();
     for (reqs, n) in [(one("jean"), 3), (r03.clone(), 1), (r04.clone(), 6)] {
-        ok(record_find(&mut g, &reqs, n, lay()));
+        ok(record_find(&mut g, &reqs, n, None, lay()));
     }
-    let gs = ok(save_find(&mut g, &r04, 6, "SF_Test", lay()));
+    let gs = ok(save_find(&mut g, sf::ADMIN, &r04, 6, "SF_Test", lay()));
     let mut omit = one("x");
     omit[0].omit = true;
-    ok(record_find(&mut g, &omit, 5, lay()));
-    let back = ok(read_finds(&g));
+    ok(record_find(&mut g, &omit, 5, None, lay()));
+    let back = ok(read_finds(&g, sf::ADMIN));
     let want: Vec<Vec<StoredRequest>> = vec![one("jean"), r03, r04.clone(), omit];
     let got: Vec<_> = back
         .recent
@@ -400,10 +403,10 @@ fn fnd08_vectors() {
     t.check(
         "RT round trip of 02/5d/10",
         got == want
-            && back.finds[&gs].name.as_deref() == Some("SF_Test")
-            && back.finds[&gs].requests == r04
+            && back.saved[&gs].name.as_deref() == Some("SF_Test")
+            && back.saved[&gs].requests == r04
             && back.finds[&164].found == Some(3)
-            && back.last_id == Some(168),
+            && back.last_id == Some(167),
         || format!("{back:?}"),
     );
 
@@ -415,23 +418,94 @@ fn fnd08_vectors() {
 #[test]
 fn the_managers_changes_keep_the_others() {
     let mut f = file();
-    let a = ok(save_find(&mut f, &one("a"), 1, "A", lay()));
-    let b = ok(save_find(&mut f, &one("b"), 1, "B", lay()));
+    let a = ok(save_find(&mut f, sf::ADMIN, &one("a"), 1, "A", lay()));
+    let b = ok(save_find(&mut f, sf::ADMIN, &one("b"), 1, "B", lay()));
     let was = ok(sf::node(&f));
     let mut now = was.clone();
     let before = f.clone();
-    assert!(sf::update_in(&mut now, a, &one("a"), "A"));
+    assert!(sf::update_in(&mut now, sf::ADMIN, a, &one("a"), "A"));
     assert_eq!(now, was, "the same name and requests");
     ok(sf::write_changes(&mut f, &was, &now, lay()));
     assert_eq!(f, before);
-    assert!(sf::update_in(&mut now, a, &one("z"), "A2"));
-    assert!(sf::delete_in(&mut now, b));
-    ok(save_find(&mut f, &one("c"), 1, "C", lay()));
+    assert!(sf::update_in(&mut now, sf::ADMIN, a, &one("z"), "A2"));
+    assert!(sf::delete_in(&mut now, sf::ADMIN, b));
+    ok(save_find(&mut f, sf::ADMIN, &one("c"), 1, "C", lay()));
     ok(sf::write_changes(&mut f, &was, &now, lay()));
-    let finds = ok(read_finds(&f));
+    let finds = ok(read_finds(&f, sf::ADMIN));
     let saved = finds.saved().map(|s| {
         let text = s.requests[0].criteria[0].1.as_str();
         (s.name.as_deref().unwrap_or_default(), text)
     });
     assert_eq!(saved.collect::<Vec<_>>(), [("A2", "z"), ("C", "c")]);
+}
+
+/// §2.4.1: each account has its own saved finds, in its entry; the recent
+/// ones are the file's.
+#[test]
+fn each_account_keeps_its_saved_finds() {
+    let mut f = file();
+    let at = |rest: &str| format!("17/01/05/03/{rest}");
+    assert_eq!(ok(save_find(&mut f, 3, &one("a"), 1, "A", lay())), 1);
+    assert_eq!(val(&f, &at("5D/0000/11/04")), None, "one find");
+    assert_eq!(ok(save_find(&mut f, 3, &one("b"), 2, "B", lay())), 2);
+    let names = |f: &[u8], n: u32| -> Vec<String> {
+        let finds = ok(read_finds(f, n));
+        finds.saved().filter_map(|s| s.name.clone()).collect()
+    };
+    assert_eq!(names(&f, 3), ["A", "B"]);
+    assert!(names(&f, sf::ADMIN).is_empty());
+    assert!(ok(read_finds(&f, 3)).recent.is_empty());
+    for (key, want) in [
+        ("5D/0000/03", ""),
+        ("5D/0000/11/01/02", "18"),
+        ("5D/0000/11/03/00", "01 02"),
+        ("5D/0000/11/03/02", "01 02"),
+        ("5D/0000/11/04", "00 00 00 01"),
+        ("5E/0000/00", "01 02"),
+        ("5E/0000/02/05/00", "00 00 00 02"),
+        ("5E/0000/02/06/01/0003D000010106", "38"),
+    ] {
+        assert_eq!(val(&f, &at(key)), Some(hex(want)), "{key}");
+    }
+    // Deleted: the order stays, and the id is not given again.
+    let was = ok(sf::node(&f));
+    let mut now = was.clone();
+    assert!(!sf::delete_in(&mut now, sf::ADMIN, 2), "not Admin's");
+    assert!(sf::delete_in(&mut now, 3, 2));
+    ok(sf::write_changes(&mut f, &was, &now, lay()));
+    assert_eq!(val(&f, &at("5E/0000/02/05/00")), None);
+    assert_eq!(val(&f, &at("5D/0000/11/04")), None);
+    assert_eq!(val(&f, &at("5D/0000/11/03/02")), Some(hex("01 02")));
+    assert_eq!(val(&f, &at("5D/0000/11/18/18")), Some(hex("00 00 00 01")));
+    assert_eq!(ok(save_find(&mut f, 3, &one("c"), 1, "C", lay())), 3);
+    assert_eq!(names(&f, 3), ["A", "C"]);
+}
+
+/// BaseCraft kept the saved finds with the recent ones: every account still
+/// has them, each its own from the first change on.
+#[test]
+fn saved_finds_from_before_go_to_every_account() {
+    let mut f = file();
+    let k = |s: &str| -> FullKey { s.split('/').map(hex).collect() };
+    // Another account, with a value that is none of ours.
+    let other = ItemKey::value(k("17/01/05/03/04"));
+    ok(put(&mut f, other, hex("AB"), lay()));
+    let id = ok(record_find(&mut f, &one("a"), 1, None, lay()));
+    let name = format!(
+        "02/5D/10/03/{}",
+        x(&fmstore::tables::key_number(id).unwrap_or_default())
+    );
+    ok(put(&mut f, ItemKey::value(k(&name)), hex("1B"), lay()));
+    let names = |f: &[u8], n: u32| -> Vec<String> {
+        let finds = ok(read_finds(f, n));
+        finds.saved().filter_map(|s| s.name.clone()).collect()
+    };
+    assert_eq!(
+        (names(&f, 2), names(&f, 3)),
+        (vec!["A".into()], vec!["A".into()])
+    );
+    ok(save_find(&mut f, 2, &one("b"), 1, "B", lay()));
+    assert_eq!(names(&f, 2), ["A", "B"]);
+    assert_eq!(names(&f, 3), ["A"]);
+    assert_eq!(val(&f, "17/01/05/03/04"), Some(hex("AB")));
 }

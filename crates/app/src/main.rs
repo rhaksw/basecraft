@@ -3291,16 +3291,17 @@ impl App {
     }
 
     /// Perform Find, recorded in the file's recent finds (FND-08 §2.2);
-    /// `saved`: the saved find being run, which moves to the top.
-    pub(crate) fn perform_find_as(&mut self, saved: Option<u32>) {
-        if !self.commit_then(move |a| a.perform_find_as(saved)) {
+    /// `saved`: the name of the saved find being run.
+    pub(crate) fn perform_find_as(&mut self, saved: Option<String>) {
+        let again = saved.clone();
+        if !self.commit_then(move |a| a.perform_find_as(again)) {
             return;
         }
         let reqs = self.requests_now();
         // (A trigger of the find can go to another layout.)
         let to = self.layout_occurrence();
         if let Some(n) = self.find_combined(None) {
-            self.remember_find(saved, to, &reqs, n);
+            self.remember_find(saved.as_deref(), to, &reqs, n);
         }
     }
 

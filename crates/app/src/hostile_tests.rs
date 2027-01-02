@@ -458,7 +458,7 @@ fn use_file(bytes: Vec<u8>, draw: bool) {
     let _ = fmstore::menus::read_menus(&bytes);
     let _ = fmstore::menus::read_menu_sets(&bytes);
     let _ = fmstore::occurrences::read_sources(&bytes);
-    let _ = fmstore::savedfinds::read_finds(&bytes);
+    let _ = fmstore::savedfinds::read_finds(&bytes, fmstore::savedfinds::ADMIN);
     let _ = fmstore::icons::read_icons(&bytes);
     let _ = fmstore::scripts::read_script_tree(&bytes);
     let _ = fmstore::file_options::read_file_options(&bytes);

@@ -3282,7 +3282,7 @@ fn a_files_definitions_are_read_without_its_records() {
         fmstore::customfunctions::read_custom_functions,
         fmstore::customfunctions::read_custom_function_header,
         fmstore::valuelists::read_value_list_header,
-        fmstore::savedfinds::read_finds,
+        fmstore::savedfinds::node,
         fmstore::icons::read_icons
     );
 }

@@ -1944,8 +1944,11 @@ impl Runtime {
                 let name = scripts::OPEN_MENU_ITEMS.iter().find(|m| m.0 == c);
                 self.dialogs.push(name.map_or("", |m| m.1).into());
                 if c == crate::savedfinds::OPEN_EDIT_SAVED_FINDS {
-                    self.saved_finds_manager =
-                        Some(crate::savedfinds::manager(&self.file, &Default::default())?);
+                    self.saved_finds_manager = Some(crate::savedfinds::manager(
+                        &self.file,
+                        crate::savedfinds::ADMIN,
+                        &Default::default(),
+                    )?);
                 }
                 0
             }
@@ -2321,9 +2324,16 @@ impl Runtime {
     ) -> Result<(), RecordError> {
         use crate::savedfinds as sf;
         let found = u32::try_from(found).unwrap_or(u32::MAX);
+        let saved = match saved {
+            Some(id) => sf::read_finds(&self.file, sf::ADMIN)?.saved.remove(&id),
+            None => None,
+        };
         let id = match saved {
-            Some(id) if sf::run_saved_find(&mut self.file, id, found, self.storage)? => id,
-            _ => {
+            Some(f) => {
+                let name = f.name.as_deref();
+                sf::record_find(&mut self.file, &f.requests, found, name, self.storage)?
+            }
+            None => {
                 let stored = match (stored, self.context_occurrence()) {
                     (Some(s), _) => s.clone(),
                     (None, Some(occ)) => {
@@ -2334,7 +2344,7 @@ impl Runtime {
                 if sf::normalize(&stored).is_empty() {
                     return Ok(());
                 }
-                sf::record_find(&mut self.file, &stored, found, self.storage)?
+                sf::record_find(&mut self.file, &stored, found, None, self.storage)?
             }
         };
         self.find_session.shown(id);
@@ -2435,10 +2445,12 @@ impl Runtime {
                 let mode = self.windows[n].find.take();
                 let saved = self.saved_find_ref(step);
                 let from_saved = match saved {
-                    Some(id) => crate::savedfinds::read_finds(&self.file)?
-                        .finds
-                        .remove(&id)
-                        .map(|f| f.requests),
+                    Some(id) => {
+                        crate::savedfinds::read_finds(&self.file, crate::savedfinds::ADMIN)?
+                            .saved
+                            .remove(&id)
+                            .map(|f| f.requests)
+                    }
                     None => None,
                 };
                 let reqs = match from_saved.as_ref().or(step.requests.as_ref()) {

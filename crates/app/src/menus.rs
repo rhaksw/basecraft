@@ -404,8 +404,8 @@ pub(crate) enum Act {
     OmitMultiple,
     ModifyLastFind,
     SaveFind,
-    /// FND-08: a saved or recent find, by its entry id.
-    RunFind(u32),
+    /// FND-08: a recent find, or a saved one (`true`), by its id.
+    RunFind(u32, bool),
     EditSavedFinds,
     ClearRecentFinds,
     /// FND-08 §2.6: a text of the Quick Find history.
@@ -880,7 +880,7 @@ impl App {
             | Act::ShowOmitted
             | Act::Omit
             | Act::OmitMultiple
-            | Act::RunFind(_)
+            | Act::RunFind(..)
             | Act::QuickFind(_)
             | Act::MatchField(..)
             | Act::Sort
@@ -2676,14 +2676,15 @@ impl App {
         } else {
             let v = m.saved.into_iter();
             vec![Node::Dyn(
-                v.map(|(id, n)| item(n, "", on, Act::RunFind(id))).collect(),
+                v.map(|(id, n)| item(n, "", on, Act::RunFind(id, true)))
+                    .collect(),
             )]
         };
         let any = !matches!(saved.first(), Some(Node::Item(_)));
         let recent: Vec<Node> = m
             .recent
             .into_iter()
-            .map(|(id, label)| item(label, "", on, Act::RunFind(id)))
+            .map(|(id, label)| item(label, "", on, Act::RunFind(id, false)))
             .collect();
         vec![
             it(
@@ -3981,7 +3982,7 @@ impl App {
             Act::OmitMultiple => self.ask_omit_multiple(),
             Act::ModifyLastFind => self.modify_last_find(),
             Act::SaveFind => self.ask_save_find(),
-            Act::RunFind(id) => self.run_find(id),
+            Act::RunFind(id, saved) => self.run_find(id, saved),
             Act::EditSavedFinds => self.open_finds_manager(),
             Act::ClearRecentFinds => self.clear_recent_finds(),
             // ponytail: choosing an entry is 🔸 in FND-08 §2.6; it runs

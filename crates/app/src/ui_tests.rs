@@ -4931,7 +4931,7 @@ fn find_appears_in_recent_finds() {
     assert_eq!(people(&mut h), ["Grace Hopper"]);
     let finds = |h: &Harness<'_, App>| {
         let d = h.state().doc.as_ref().unwrap();
-        fmstore::savedfinds::read_finds(d.file.bytes()).unwrap()
+        fmstore::savedfinds::read_finds(d.file.bytes(), fmstore::savedfinds::ADMIN).unwrap()
     };
     assert_eq!(finds(&h).recent.len(), 2);
     saved_finds_sub(&mut h, fr_en("Recherches récentes", "Recent Finds"));
@@ -4958,7 +4958,7 @@ fn find_appears_in_recent_finds() {
     assert_eq!(finds(&h), before);
     // Kept by File › Save (the bytes written).
     let bytes = saved_bytes(h.state().doc.as_ref().unwrap(), None).unwrap();
-    let back = fmstore::savedfinds::read_finds(&bytes).unwrap();
+    let back = fmstore::savedfinds::read_finds(&bytes, fmstore::savedfinds::ADMIN).unwrap();
     assert_eq!(back.recent, before.recent);
     // FND-08 v1.2 §2.7: the same file opened again (as after a restart):
     // still cleared. The menu holds 10 entries.
@@ -5007,13 +5007,11 @@ fn save_and_rerun_saved_find() {
     h.run_steps(3);
     assert_eq!(people(&mut h), ["Alan Turing"]);
     let d = h.state().doc.as_ref().unwrap();
-    let f = fmstore::savedfinds::read_finds(d.file.bytes()).unwrap();
-    let saved = f.saved().next().unwrap().id;
-    assert_eq!(
-        f.recent.last(),
-        Some(&saved),
-        "moved to the top, not copied"
-    );
+    let f = fmstore::savedfinds::read_finds(d.file.bytes(), fmstore::savedfinds::ADMIN).unwrap();
+    assert_eq!(f.saved().count(), 1);
+    // A recent find of its own, under the saved find's name.
+    let last = &f.finds[f.recent.last().unwrap()];
+    assert_eq!(last.name.as_deref(), Some("a ET prof"));
     assert_eq!(f.finds.len(), 2);
     // Edit Saved Finds…: the row and its summary.
     saved_finds_menu(&mut h);
@@ -5139,7 +5137,7 @@ fn saved_find_request_editor() {
     h.get_by_label("People::Name: [ a* ]");
     let saved = |h: &Harness<'_, App>| {
         let d = h.state().doc.as_ref().unwrap();
-        fmstore::savedfinds::read_finds(d.file.bytes()).unwrap()
+        fmstore::savedfinds::read_finds(d.file.bytes(), fmstore::savedfinds::ADMIN).unwrap()
     };
     // Cancel would drop it: the file has it at *OK*.
     let before = saved(&h);
@@ -5183,10 +5181,70 @@ fn a_saved_find_is_written_to_the_disk() {
     h.state_mut().flush();
     assert!(!h.state().dirty && h.state().error.is_none());
     drop(h);
-    let finds = fmstore::savedfinds::read_finds(&std::fs::read(&p).unwrap()).unwrap();
+    let finds =
+        fmstore::savedfinds::read_finds(&std::fs::read(&p).unwrap(), fmstore::savedfinds::ADMIN)
+            .unwrap();
     let names: Vec<_> = finds.saved().filter_map(|f| f.name.clone()).collect();
     assert_eq!(names, ["ada"]);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// FND-08 §2.4.1: another account sees none of the saved finds, and saves
+/// its own; the recent finds are everyone's.
+#[test]
+fn another_account_has_its_own_saved_finds() {
+    use fmp12::security::{Account, Security};
+    let mut h = harness_for(people_app());
+    h.run_steps(3);
+    find_name(&mut h, "ada");
+    let name = people_field(&h, "Name");
+    let app = h.state_mut();
+    let save = |app: &mut App, text: &str| {
+        app.enter_find();
+        app.request = [(name, text.to_string())].into_iter().collect();
+        app.save_find(text);
+        app.browse_mode();
+    };
+    let menu = |app: &App| {
+        let m = app.finds_menu();
+        let names = |v: Vec<(u32, String)>| v.into_iter().map(|x| x.1).collect::<Vec<_>>();
+        (names(m.saved), names(m.recent))
+    };
+    save(app, "grace");
+    assert_eq!(menu(app), (vec!["grace".into()], vec!["ada".into()]));
+    let d = app.doc.as_mut().unwrap();
+    let mut s = Security::load(&d.file).unwrap();
+    let set = s.sets[0].id;
+    s.add_account(Account::new("clerk", "test123", set));
+    let admin = d.db.access.session.take();
+    d.db.access.session = Some(s.login("clerk", "test123").unwrap());
+    assert_eq!(menu(app), (vec![], vec!["ada".into()]));
+    save(app, "alan");
+    assert_eq!(menu(app).0, ["alan"]);
+    app.doc.as_mut().unwrap().db.access.session = admin;
+    assert_eq!(menu(app).0, ["grace"]);
+}
+
+/// Manage Security and a new password leave the account's saved finds.
+#[test]
+fn saved_finds_outlive_a_change_of_accounts() {
+    use fmp12::security::{Account, Security, save};
+    let who = fmstore::savedfinds::ADMIN;
+    let mut app = people_app();
+    app.enter_find();
+    let name = app.doc.as_ref().unwrap().db.tables[0].fields[0].id;
+    app.request = [(name, "ada".to_string())].into_iter().collect();
+    app.save_find("Ada");
+    let f = &app.doc.as_ref().unwrap().file;
+    let old = Security::load(f).unwrap();
+    let admin = old.login("Admin", "").unwrap();
+    let mut new = old.clone();
+    new.change_password("Admin", "", "test123").unwrap();
+    new.add_account(Account::new("clerk", "test123", old.sets[0].id));
+    let bytes = save(f, &admin, &new).unwrap();
+    let finds = fmstore::savedfinds::read_finds(&bytes, who).unwrap();
+    let names: Vec<_> = finds.saved().filter_map(|f| f.name.clone()).collect();
+    assert_eq!(names, ["Ada"]);
 }
 
 /// The manager's list scrolls to its last find; *OK* with nothing changed
@@ -5317,8 +5375,10 @@ fn saved_finds_new_and_duplicate() {
     let saved = |h: &Harness<'_, App>| -> Vec<(String, String)> {
         let d = h.state().doc.as_ref().unwrap();
         let f = match &h.state().m5.finds_manager {
-            Some(m) => fmstore::savedfinds::finds_of(&m.now),
-            None => fmstore::savedfinds::read_finds(d.file.bytes()).unwrap(),
+            Some(m) => fmstore::savedfinds::finds_of(&m.now, fmstore::savedfinds::ADMIN),
+            None => {
+                fmstore::savedfinds::read_finds(d.file.bytes(), fmstore::savedfinds::ADMIN).unwrap()
+            }
         };
         f.saved()
             .map(|s| {
@@ -5337,7 +5397,8 @@ fn saved_finds_new_and_duplicate() {
         );
         let id = {
             let d = h.state().doc.as_ref().unwrap();
-            let f = fmstore::savedfinds::read_finds(d.file.bytes()).unwrap();
+            let f = fmstore::savedfinds::read_finds(d.file.bytes(), fmstore::savedfinds::ADMIN)
+                .unwrap();
             f.saved().next().unwrap().id
         };
         h.state_mut().m5.finds_manager.as_mut().unwrap().sel = Some(id);
@@ -5414,7 +5475,7 @@ fn quick_find_history() {
     assert_eq!(h.state().bar.quick, "a");
     assert_eq!(h.state().bar.quick_history, ["a", "b"]);
     let d = h.state().doc.as_ref().unwrap();
-    let f = fmstore::savedfinds::read_finds(d.file.bytes()).unwrap();
+    let f = fmstore::savedfinds::read_finds(d.file.bytes(), fmstore::savedfinds::ADMIN).unwrap();
     assert!(f.finds.is_empty() && f.recent.is_empty());
     h.get_by_label(toolbar::tx("Quick Find magnifier")).click();
     h.run_steps(2);
