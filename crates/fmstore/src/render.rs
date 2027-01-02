@@ -103,9 +103,9 @@ pub struct RenderStyle {
     /// A portal's vertical scroll bar (portal setup; its flag bit is not
     /// specified, LAY-02 🔸, so the caller says).
     pub scroll_bar: bool,
-    /// LAY-09 v1.7 §2.5 (P09): a text object read without bit `02` of
-    /// 7.1: its text is not wrapped, one line per paragraph, and runs out
-    /// of the box across (Browse mode).
+    /// LAY-09 v1.7 §2.5 (P09): a text object read without bits `02` and
+    /// `08` of 7.1: its text is not wrapped, one line per paragraph, and
+    /// runs out of the box across (Browse mode).
     pub one_line: bool,
 }
 

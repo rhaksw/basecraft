@@ -1962,7 +1962,7 @@ fn p07_name_form_merge_field_stays_literal() {
     let mut db = db(&[("Ada", "Paris", "5")]);
     let text = |id: u64, left: f64, s: &str, flags: Option<u64>| {
         let mut o = obj(id, 61.0, left, None, Some(s));
-        o.bounds.right = left + 150.0;
+        o.bounds.right = left + 250.0;
         o.text_flags = flags;
         o
     };
@@ -2432,7 +2432,8 @@ fn lines_that_do_not_fit_start_at_the_top() {
 /// inside the text box, starting at its top when it does not fit, and
 /// the lines past its bottom are not drawn, the one across it is cut there;
 /// with 7.1 = 0 it is one line, clipped to the text box. A text with no 7.1
-/// (BaseCraft's own) keeps one line per paragraph.
+/// (BaseCraft's own) keeps one line per paragraph. Bit `08` wraps as `02`
+/// does, whatever the text holds (FileMaker Pro 26.0.1).
 #[test]
 fn p09_bit_02_wraps_inside_the_object() {
     // Longer than the spec's text, so that it passes the box's bottom
@@ -2470,6 +2471,9 @@ fn p09_bit_02_wraps_inside_the_object() {
             (first.left, first.right, bottom)
         );
         assert!(b.top < bottom, "it begins in the box: {b:?}");
+    }
+    for flags in [8, 10] {
+        assert_eq!(rows(Some(flags)), w2, "{flags}");
     }
     for flags in [Some(0), None] {
         let w0 = rows(flags);
