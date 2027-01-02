@@ -2047,6 +2047,77 @@ fn printed_label(
     lines.collect()
 }
 
+/// The spaces at the end of a text object's line count where it is aligned
+/// right or centred, and one more before a line break, each in its own size
+/// (FileMaker Pro 26.0.1). They don't where the text wraps, nor in one with
+/// merge fields.
+#[test]
+fn spaces_at_a_lines_end_count_in_an_aligned_text() {
+    use fmp12::theme::{Length, SELF, Unit, Value, prop, with_object_type};
+    use fmstore::styled::{CharStyle, encode_runs, mask};
+    const RIGHT: i64 = 3;
+    // By how many spaces of 12 points each line is moved; the signs from
+    // `large` on have 24.
+    let moved = |text: &str, flags: Option<u64>, align: i64, large: Option<u32>| {
+        let mut db = themed(&[("Ada", "", "5")]);
+        let mut o = obj(20, 0.0, 0.0, None, Some(text));
+        o.style_raw = with_object_type(&[], 70);
+        (o.bounds.right, o.bounds.bottom, o.text_flags) = (200.0, 100.0, flags);
+        let (value, unit) = (12.0, Unit::Pt);
+        for (p, v) in [
+            (prop::TEXT_ALIGN, Value::Enum(align)),
+            (prop::FONT_SIZE, Value::Length(Length { value, unit })),
+        ] {
+            style(&mut o, SELF, p, v);
+        }
+        if let Some(from) = large {
+            let size = |n| CharStyle::new(mask::SIZE, 0, 0, n, [0, 0, 0, 255]).0;
+            o.text_runs = vec![(1, encode_runs(&[(0, size(12)), (from, size(24))]))];
+        }
+        body_only(&mut db, 100.0, vec![o]);
+        let (out, _) = print_records(&db, &[0]);
+        let shapes = out.pages[0].groups.iter().flat_map(|g| &g.shapes);
+        let lines = shapes.filter_map(|s| match s {
+            Shape::Block(b) => Some(b),
+            _ => None,
+        });
+        let moved = lines.map(|b| {
+            let tt = fp::TrueType::parse(&out.fonts[b.runs[0].font].data).unwrap();
+            let mut run = b.runs[0].clone();
+            run.size = 12.0;
+            // (The page's margin is 36 points, the text's 1.)
+            let less = 36.0 + 200.0 - 1.0 - b.bounds.right;
+            let share = match b.align {
+                fp::Align::Left => 0.0,
+                fp::Align::Center => 0.5,
+                fp::Align::Right => 1.0,
+            };
+            (100.0 * share * less / fp::run_advance(&tt, &run, ' ')).round() / 100.0
+        });
+        moved.collect::<Vec<_>>()
+    };
+
+    for flags in [Some(0), None] {
+        let right = |text: &str| moved(text, flags, RIGHT, None);
+        assert_eq!(right("abc"), [0.0]);
+        assert_eq!(right("abc  "), [2.0]);
+        assert_eq!(right("abc\rdef"), [0.0, 0.0]);
+        assert_eq!(right("abc \rdef "), [2.0, 1.0]);
+        assert_eq!(right("abc  \r\rdef"), [3.0, 0.0, 0.0]);
+        // A no-break space is drawn: only the line break comes on top.
+        assert_eq!(right("abc\u{a0}\rdef"), [1.0, 0.0]);
+        // Centred: half of it. At the left nothing moves.
+        assert_eq!(moved("abc  \rdef", flags, 2, None), [1.5, 0.0]);
+        assert_eq!(moved("abc  \rdef", flags, 1, None), [0.0, 0.0]);
+        // A space and a line break of 24 points.
+        assert_eq!(moved("abc \rdef", flags, RIGHT, Some(3)), [4.0, 0.0]);
+    }
+    // A text that wraps, one with placeholders, one with a merge field.
+    assert_eq!(moved("abc  ", Some(2), RIGHT, None), [0.0]);
+    assert_eq!(moved("abc  ", Some(8), RIGHT, None), [0.0]);
+    assert_eq!(moved("<<Amount>>  ", None, RIGHT, None), [0.0]);
+}
+
 /// Claris, "Placing merge fields on a layout": an empty merge field that is
 /// by itself on its line leaves no blank line, such as a label's second
 /// address line. The lines below move up and keep their own alignment. A
