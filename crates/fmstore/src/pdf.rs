@@ -1350,12 +1350,14 @@ pub fn wide(c: char) -> bool {
         | 0x1F300..=0x1FAFF | 0x20000..=0x3FFFD)
 }
 
-/// Whether a line may break between `a` and `b`: after a space, beside an
-/// ideograph or kana, but not before closing punctuation or a small kana,
-/// nor after an opening bracket.
+/// Whether a line may break between `a` and `b`: after a space, on both sides
+/// of a tab, beside an ideograph or kana, but not before closing punctuation
+/// or a small kana, nor after an opening bracket.
 /// ponytail: the common characters of JIS X 4051, not the UAX 14 table.
 fn breaks(a: char, b: char) -> bool {
     a == ' '
+        || a == '\t'
+        || b == '\t'
         || (wide(a) || wide(b))
             && b != ' '
             && !ignorable(b)
@@ -1385,6 +1387,24 @@ fn advance(fonts: &[FontUse], r: &Run, c: char) -> f64 {
     fonts.get(r.font).map_or(0.0, |f| run_advance(&f.tt, r, c))
 }
 
+/// The tab stop after `w` points of a line: there is one every half inch,
+/// whatever the size of the text (FileMaker Pro 26.0.1 on a Mac).
+/// 🔸 A paragraph's own stops are not followed.
+fn tab_stop(w: f64) -> f64 {
+    const APART: f64 = 36.0;
+    APART * ((w / APART).floor() + 1.0)
+}
+
+/// Where a line `w` points long ends after `c`, which is `cw` wide unless it
+/// is a tab. What follows a tab stands as far after the stop as the line was
+/// after a whole point.
+pub fn line_end(w: f64, c: char, cw: f64) -> f64 {
+    match c {
+        '\t' => tab_stop(w) + w.fract(),
+        _ => w + cw,
+    }
+}
+
 /// `c`'s advance in run `r` drawn with `tt`, in points (size, super /
 /// subscript and condensed / extended applied).
 pub fn run_advance(tt: &TrueType, r: &Run, c: char) -> f64 {
@@ -1401,10 +1421,10 @@ fn lines_of(b: &TextBlock, fonts: &[FontUse]) -> Vec<Vec<(usize, char)>> {
 }
 
 /// §2.8.5: the lines of `b`, as (run, character), broken at `\r` / `\n`
-/// and, when wrapping, after the last space (or between two ideographs)
-/// that keeps the line within the width (a word longer than the line is
-/// not split). `adv` gives a
-/// character's advance in a run ([`run_advance`]).
+/// and, when wrapping, after the last space (or beside a tab, or between two
+/// ideographs) that keeps the line within the width (a word longer than the
+/// line is not split). `adv` gives a character's advance in a run
+/// ([`run_advance`]).
 pub fn wrap_runs(b: &TextBlock, adv: impl Fn(&Run, char) -> f64) -> Vec<Vec<(usize, char)>> {
     wrap_runs_split(b, adv, false)
 }
@@ -1431,7 +1451,7 @@ pub fn wrap_runs_split(
                 cut = None;
                 continue;
             }
-            if c.is_control() {
+            if c.is_control() && c != '\t' {
                 continue;
             }
             let cw = adv(r, c);
@@ -1439,20 +1459,26 @@ pub fn wrap_runs_split(
             // in a box made to its width loses its last character to the
             // rounding of another version of the font.
             let play = if wide(c) { 0.5 } else { 1e-9 };
+            let too_long = |w: f64| match c {
+                ' ' => false,
+                // A stop at the very end of the line is too far.
+                '\t' => tab_stop(w) >= width,
+                _ => w + cw > width + play,
+            };
             let line = lines.last().map_or(&[][..], Vec::as_slice);
             if line.last().is_some_and(|l| breaks(l.1, c)) {
                 cut = Some(line.len() - 1);
             }
-            if b.wrap && c != ' ' && w + cw > width + play {
+            if b.wrap && too_long(w) {
                 if let Some(line) = lines.last_mut()
                     && let Some(p) = cut.take()
                 {
                     let rest = line.split_off(p + 1);
-                    w = rest.iter().map(|&(i, ch)| adv(&b.runs[i], ch)).sum();
+                    w = (rest.iter()).fold(0.0, |w, &(i, ch)| line_end(w, ch, adv(&b.runs[i], ch)));
                     lines.push(rest);
                 }
                 if split_words
-                    && w + cw > width + 1e-9
+                    && line_end(w, c, cw) > width + 1e-9
                     && lines.last().is_some_and(|l| !l.is_empty())
                 {
                     lines.push(vec![]);
@@ -1462,7 +1488,7 @@ pub fn wrap_runs_split(
             if let Some(line) = lines.last_mut() {
                 line.push((ri, c));
             }
-            w += cw;
+            w = line_end(w, c, cw);
         }
     }
     lines
@@ -1498,37 +1524,65 @@ fn block(o: &mut Out, b: &TextBlock, fonts: &mut [FontUse], vis: &Range<f64>) {
         if !shown(base - asc, vis) {
             continue;
         }
-        // Pieces: consecutive characters of one run.
-        let mut pieces: Vec<(usize, String)> = vec![];
+        // Pieces: consecutive characters of one run, a tab on its own, and
+        // where each ends.
+        let mut pieces: Vec<(usize, String, f64)> = vec![];
+        let mut full = 0.0;
         for &(i, c) in line {
+            full = line_end(full, c, advance(fonts, &b.runs[i], c));
             match pieces.last_mut() {
-                Some((j, s)) if *j == i => s.push(c),
-                _ => pieces.push((i, c.to_string())),
+                Some((j, s, end)) if *j == i && c != '\t' && s != "\t" => {
+                    s.push(c);
+                    *end = full;
+                }
+                _ => pieces.push((i, c.to_string(), full)),
             }
         }
         let wid = |f: &[FontUse], i: usize, s: &str| -> f64 {
             s.chars().map(|c| advance(f, &b.runs[i], c)).sum()
         };
-        let full: f64 = pieces.iter().map(|(i, s)| wid(fonts, *i, s)).sum();
         let trail: f64 = line
             .iter()
             .rev()
             .take_while(|x| x.1 == ' ')
             .map(|&(i, c)| advance(fonts, &b.runs[i], c))
             .sum();
-        let mut x = match b.align {
+        let left = match b.align {
             Align::Left => 0.0,
             Align::Right => width - (full - trail),
             Align::Center => (width - (full - trail)) / 2.0,
         };
-        for (i, s) in &pieces {
+        let mut from = 0.0;
+        for (i, s, end) in &pieces {
             let r = &b.runs[*i];
-            let pw = wid(fonts, *i, s);
             let word = wid(fonts, *i, s.trim_end_matches(' '));
-            run(o, r, s, x, base, pw, word, fonts);
-            x += pw;
+            // A tab shows its highlight, but no line.
+            if s != "\t" {
+                run(o, r, s, left + from, base, end - from, word, fonts);
+            } else if let Some(f) = fonts.get(r.font)
+                && r.face & FACE_HIGHLIGHT != 0
+            {
+                let gap = highlight(r, f, left + from, base, end - from);
+                let _ = write!(o.s, "q\r\n{gap}Q\r\n");
+            }
+            from = *end;
         }
     }
+}
+
+/// The highlight of run `r`, drawn with `f`, `w` wide from `x` on.
+/// 🔸 Its height: the font's ascent to descent.
+fn highlight(r: &Run, f: &FontUse, x: f64, base: f64, w: f64) -> String {
+    let high = |part: i16| f64::from(part) * r.size / f64::from(f.tt.units);
+    let (top, bottom) = (base - high(f.tt.ascent), base - high(f.tt.descent));
+    format!(
+        "{}{} m\r\n{} l\r\n{} l\r\n{} l\r\nh\r\nf\r\n",
+        rgb(&r.highlight),
+        pt(x, top),
+        pt(x + w, top),
+        pt(x + w, bottom),
+        pt(x, bottom)
+    )
 }
 
 /// One run piece at `x` on baseline `base`, `pw` wide (`word` without
@@ -1564,25 +1618,10 @@ fn run(
         f.glyphs.entry(g).or_insert(ch);
         let _ = write!(gids, "{g:04X}");
     }
-    let units = f64::from(f.tt.units);
-    let (asc, desc) = (
-        f64::from(f.tt.ascent) * r.size / units,
-        f64::from(f.tt.descent) * r.size / units,
-    );
     let n = o.font(r.font);
     o.s += "q\r\nq\r\n";
     if r.face & FACE_HIGHLIGHT != 0 {
-        // 🔸 the rectangle's height: the font's ascent to descent.
-        o.s += &rgb(&r.highlight);
-        let (t, bo) = (base - asc, base - desc);
-        let _ = write!(
-            o.s,
-            "{} m\r\n{} l\r\n{} l\r\n{} l\r\nh\r\nf\r\n",
-            pt(x, t),
-            pt(x + pw, t),
-            pt(x + pw, bo),
-            pt(x, bo)
-        );
+        o.s += &highlight(r, f, x, base, pw);
     }
     let _ = write!(
         o.s,

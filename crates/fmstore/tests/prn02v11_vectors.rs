@@ -591,6 +591,78 @@ fn prn02v11_vectors() {
     t.report("PRN-02 v1.1");
 }
 
+/// FileMaker Pro 26.0.1 on a Mac: a tab leads to the next stop. There is one
+/// every half inch from the start of each line, whatever the size of the
+/// text. What follows stands as far after the stop as the line was after a
+/// whole point. A tab whose stop is not inside the line begins the next one.
+#[test]
+fn tabs_lead_to_their_stops() {
+    let regular = face(400, 0, false);
+    let fonts = [Font {
+        name: "Synth",
+        family: "Synth",
+        data: &regular,
+    }];
+    // The pieces of text drawn: line, place across, text. A letter is half as
+    // wide as the text's size, a space a quarter.
+    let drawn = |runs: Vec<Run>, align, width, wrap| {
+        let text = block(b(0.0, 0.0, 200.0, width), runs, align, wrap);
+        let pdf = write(&[page(vec![text])], &fonts);
+        let pieces = texts(&ops(&doc(&pdf).content(0)));
+        let mut lines: Vec<f64> = pieces.iter().map(|p| p.y).collect();
+        lines.dedup();
+        let line = |p: &Bt| lines.iter().position(|y| *y == p.y).unwrap_or(0);
+        let piece = |p: &Bt| format!("{}: {} {}", line(p), p.x, p.text);
+        pieces.iter().map(piece).collect::<Vec<_>>()
+    };
+    let size = |text: &str, size| run(text, 0, size, 0);
+    let left = |text: &str| drawn(vec![size(text, 12.0)], Align::Left, 300.0, false);
+    assert_eq!(left("abc\tX"), ["0: 0 abc", "0: 36 X"]);
+    assert_eq!(left("abcdef\tX"), ["0: 0 abcdef", "0: 72 X"]);
+    assert_eq!(left("\t\tX y\tZ"), ["0: 72 X y", "0: 108 Z"]);
+    assert_eq!(left("abcdef\r\tX"), ["0: 0 abcdef", "1: 36 X"]);
+    for (runs, x) in [
+        (vec![size("abc\tX", 11.0)], ["0: 0 abc", "0: 36.5 X"]),
+        (
+            vec![size("abc", 24.0), size("\tX", 11.0)],
+            ["0: 0 abc", "0: 72 X"],
+        ),
+    ] {
+        assert_eq!(drawn(runs, Align::Left, 300.0, false), x);
+    }
+
+    // The line as a whole is aligned, a tab at its end too.
+    let aligned = |text: &str, align| drawn(vec![size(text, 12.0)], align, 90.0, false);
+    assert_eq!(aligned("a\tb", Align::Right), ["0: 48 a", "0: 84 b"]);
+    assert_eq!(aligned("a\tb", Align::Center), ["0: 24 a", "0: 60 b"]);
+    assert_eq!(aligned("abc\t", Align::Right), ["0: 54 abc"]);
+
+    // « one two » is 39 points long, the stop after it is at 72.
+    let wrapped = |width| {
+        drawn(
+            vec![size("one two\tX four", 12.0)],
+            Align::Left,
+            width,
+            true,
+        )
+    };
+    assert_eq!(wrapped(72.0), ["0: 0 one two", "1: 36 X four"]);
+    assert_eq!(wrapped(73.0), ["0: 0 one two", "1: 0 X four"]);
+    assert_eq!(wrapped(78.0), ["0: 0 one two", "0: 72 X ", "1: 0 four"]);
+
+    // Its highlight shows, a line under it doesn't.
+    let marked = |face| {
+        let text = vec![run("a\tb", 0, 12.0, face)];
+        let text = block(b(0.0, 0.0, 200.0, 300.0), text, Align::Left, false);
+        doc(&write(&[page(vec![text])], &fonts)).flat(0)
+    };
+    let gap = "q 1 1 0 rg 6 0 m 36 0 l 36 12 l 6 12 l h f Q";
+    let highlighted = marked(FACE_HIGHLIGHT);
+    assert!(highlighted.contains(gap), "{highlighted}");
+    let underlined = marked(FACE_UNDERLINE);
+    assert_eq!(underlined.matches(" l S").count(), 2, "{underlined}");
+}
+
 /// F09: container with a JPEG; §2.8.1 second stream; XObject sharing.
 fn f09(t: &mut Tally) {
     let jpg = jpeg(64, 48);
