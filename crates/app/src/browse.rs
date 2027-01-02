@@ -1170,7 +1170,7 @@ impl App {
         self.last_sort.insert(o, SortedBy::all(to, keys));
     }
 
-    /// Reads what FileMaker left each occurrence of the file just opened on
+    /// Reads what each occurrence of the file just opened was left on
     /// (FORMAT.md §13). The window follows it once it shows the occurrence
     /// ([`Self::take_left`]): with all of them sorted here, a large file
     /// would be slow to open.
@@ -1206,8 +1206,72 @@ impl App {
         self.win.left_on = left.into();
     }
 
-    /// The first time the window shows occurrence `o`, what FileMaker left
-    /// it on is its found set, unless it has one already.
+    /// The file closes, or the application ends: it keeps the front
+    /// window's layout and, of each occurrence that window showed, the
+    /// records found and the current one, for the next opening. Only once
+    /// something else of it was written, as in FileMaker: a file that was
+    /// only looked at stays as it is. (Of several windows FileMaker keeps
+    /// the one of the last change.) A file it can't be written into opens as
+    /// it did before.
+    pub(crate) fn keep_place(&mut self) {
+        let place = std::mem::take(&mut self.wrote).then(|| self.with_place());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((path, bytes, whole)) = place.flatten() {
+            let _ = self.disk.write(&path, &bytes, whole);
+        }
+        // (A file has no path in the browser.)
+        #[cfg(target_arch = "wasm32")]
+        let _ = place;
+    }
+
+    /// The file's path, its bytes with what [`Self::keep_place`] keeps, and
+    /// whether they are written whole. `None` for a file, or an account, that
+    /// keeps no change of the layout ([`App::keeps_layout`]), and with a
+    /// change not saved: the list could name records the file does not hold.
+    fn with_place(&self) -> Option<(std::path::PathBuf, Vec<u8>, bool)> {
+        use fmstore::file_options::{read_file_options, write_file_options};
+        let saved = |_: &&crate::Doc| !self.dirty && self.writable();
+        let d = self.doc.as_ref().filter(saved)?;
+        let layout = d.layouts.get(self.layout)?.id;
+        if !self.keeps_layout(layout) {
+            return None;
+        }
+        let mut bytes = d.file.bytes().to_vec();
+        // (File Options' "Switch to layout" is the layout to open on.)
+        if let Some(mut o) = read_file_options(&bytes).ok()?
+            && !o.flags.switch_layout
+        {
+            o.open_layout = Some(layout);
+            write_file_options(&mut bytes, &o, Default::default()).ok()?;
+        }
+        for (o, found) in &self.found {
+            let own = |t: &&engine::Table| fmp12::graph::external_source(t.id).is_none();
+            let Some(t) = d.db.table_of(o.0).filter(own) else {
+                continue;
+            };
+            let id = |r: &usize| Some(t.records.get(*r)?.id);
+            // (None found: as with every record, which hides nothing.)
+            let some = found.len() < t.records.len();
+            let ids = found.iter().filter(|_| some).filter_map(id).collect();
+            let at = self.current.get(o).copied().unwrap_or(0);
+            let last = self.kept_sorts.get(o).cloned().unwrap_or_default();
+            let list = fmp12::graph::RecordList {
+                table: t.id,
+                found: fmstore::postings::grid_set(&ids),
+                current: found.get(at).and_then(id),
+                sort: last.keys,
+                keep: last.keep,
+                blank_last: last.blank_last,
+                ..Default::default()
+            };
+            fmp12::graph::write_record_list(&mut bytes, o.0, &list).ok()?;
+        }
+        let path = d.path.clone()?;
+        Some((path, d.file.to_disk(bytes).ok()?, d.file.is_encrypted()))
+    }
+
+    /// The first time the window shows occurrence `o`, what it was left on
+    /// is its found set, unless it has one already.
     pub(crate) fn take_left(&mut self, o: crate::Occ) {
         if let Some(l) = self.win.take_left(o.0)
             && !self.found.contains_key(&o)

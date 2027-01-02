@@ -294,6 +294,9 @@ struct App {
     /// by a backup, a full disk): the data then, and when. Tried again at
     /// the next commit ([`App::flush`]).
     write_missed: Option<(u64, std::time::Duration)>,
+    /// The file was written since it was opened: closing, it keeps where it
+    /// was left ([`App::keep_place`]).
+    wrote: bool,
     /// The file on disk while it is written to (STO-05).
     #[cfg(not(target_arch = "wasm32"))]
     disk: OnDisk,
@@ -1641,6 +1644,7 @@ impl App {
         }
         // A copy leaves the file's own changes to write.
         self.dirty &= as_copy;
+        self.wrote |= !as_copy;
         self.error = left_behind;
         true
     }
@@ -3117,8 +3121,8 @@ impl App {
         }
     }
 
-    /// Occurrence `o`'s found set: what FileMaker left it on, else every
-    /// record until something changes it.
+    /// Occurrence `o`'s found set: what it was left on, else every record
+    /// until something changes it.
     fn found(&mut self, o: Occ) -> &mut Vec<usize> {
         self.take_left(o);
         let n = self
@@ -8114,6 +8118,12 @@ impl eframe::App for App {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn on_exit(&mut self) {
+        // (Here and not in [`App::quit`]: a Mac's Quit comes straight here
+        // when all is saved.)
+        self.keep_place();
+        for a in &mut self.others {
+            a.keep_place();
+        }
         place::ended();
     }
 

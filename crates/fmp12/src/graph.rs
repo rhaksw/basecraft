@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use fmstore::relations::SortEntry;
-use fmstore::tree::{Item, scan_under_each};
+use fmstore::tree::{Item, ItemKey, lookup, scan_under, scan_under_each};
+use fmstore::update::{Changes, Layout, UpdateError, commit};
 
 use crate::save::path_elem;
 use crate::scripts::{FieldRef, SortOrder};
@@ -426,8 +427,8 @@ pub fn table_occurrences(file: &File) -> Result<Vec<TableOccurrence>, Error> {
         .collect())
 }
 
-/// What a table occurrence last showed in FileMaker (`[TO].[7].[1]`,
-/// FORMAT.md §13). BaseCraft never writes it.
+/// What a table occurrence last showed (`[TO].[7].[1]`, FORMAT.md §13), as
+/// FileMaker or [`write_record_list`] left it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecordList {
     /// The occurrence's base table.
@@ -501,6 +502,50 @@ pub fn record_lists(file: &File, of: &[(u32, u32)]) -> BTreeMap<u32, RecordList>
     lists
         .filter_map(|((to, table), l)| Some((*to, record_list(*table, l)?)))
         .collect()
+}
+
+/// Writes `l` as what occurrence `to` last showed, in place of the list
+/// there, as FileMaker does when a file closes. `l.sorted` and `l.old` are
+/// not read: the list is as new as `file`, and its records are not sorted.
+/// (FileMaker finds none in a sorted list without their order, `.[8]`.) The
+/// last sort order stays.
+pub fn write_record_list(file: &mut Vec<u8>, to: u32, l: &RecordList) -> Result<(), UpdateError> {
+    // First what is there goes: [`commit`] declares only missing nodes.
+    let node = list_node(to);
+    let old = scan_under(file, &node)?;
+    let old = old.into_iter().map(|(k, _)| (k, None)).collect();
+    commit(file, &old, Layout::default())?;
+
+    let mut new = Changes::new();
+    let mut put = |path: Vec<Vec<u8>>, v| new.insert(ItemKey::value(path), Some(v));
+    let at = |k: u8| [&node[..], &[vec![k]]].concat();
+    let [occurrence, seven, _] = &node;
+    put(vec![occurrence.clone(), seven.clone(), vec![0]], vec![1, 2]);
+    put(
+        at(3),
+        l.current.map_or(vec![1, 0], crate::save::counter_value),
+    );
+    let ids = fmstore::postings::set_ids(&l.found);
+    if ids.is_empty() {
+        put(at(255), Vec::new());
+    }
+    for (k, v) in fmstore::postings::set_entries(&ids) {
+        put([at(5), vec![k]].concat(), v);
+    }
+    if !l.sort.is_empty() {
+        let mut sort = sort_bytes(&l.sort);
+        if let Some(boxes) = sort.get_mut(1) {
+            *boxes = u8::from(!l.keep) | u8::from(l.blank_last) << 1;
+        }
+        put(at(10), sort);
+        put(at(240), vec![0; 4]);
+    }
+    let table = [vec![3], vec![16], vec![5], path_elem(l.table)];
+    if let Some(now) = lookup(file, &table, &[251])? {
+        put(list_counter(to, l.table), now);
+    }
+    commit(file, &new, Layout::default())?;
+    Ok(())
 }
 
 /// One of them, from its parts.
