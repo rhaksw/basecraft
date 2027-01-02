@@ -122,7 +122,7 @@ fn records_past_two_million_ids() {
     let file = fmp12::File::from_bytes(db.save(&file).unwrap()).unwrap();
     let table = fmp12::save::path_elem(t);
     let at = |path: &[Vec<u8>], key: &[u8]| fmstore::tree::lookup(file.bytes(), path, key);
-    let counter = at(&[table.clone()], &[0]).unwrap().unwrap();
+    let counter = at(std::slice::from_ref(&table), &[0]).unwrap().unwrap();
     assert_eq!(counter, [4, 0xE0, 0, 0, 0x24]);
     let node = |key: &[u8]| [table.clone(), vec![5], key.to_vec()];
     for key in [
