@@ -145,11 +145,10 @@ pub fn line<'a>(texts: impl IntoIterator<Item = (&'a [u8], f64)>) -> Option<Line
     }
     // 🔸 Linux, where there is no FileMaker to compare with.
     cfg!(target_os = "macos").then(|| {
-        hhea_line(texts.into_iter().filter_map(|(file, size)| {
-            let t = TrueType::parse(file)?;
-            let em = |v: i16| f64::from(v) / f64::from(t.units);
-            Some(([em(t.ascent), -em(t.descent), em(t.line_gap)], size))
-        }))
+        hhea_line(
+            (texts.into_iter())
+                .filter_map(|(file, size)| Some((hhea(&TrueType::parse(file)?), size))),
+        )
     })
 }
 
@@ -172,9 +171,15 @@ fn windows_line(t: &TrueType, size: f64) -> Line {
     }
 }
 
+/// The ascent, descent and line gap of `t`'s `hhea` table, per point of size.
+fn hhea(t: &TrueType) -> [f64; 3] {
+    let em = |v: i16| f64::from(v) / f64::from(t.units);
+    [em(t.ascent), -em(t.descent), em(t.line_gap)]
+}
+
 /// FileMaker's rule on macOS, from Preview of FileMaker Pro 26.0.1: the
-/// ascent, descent and line gap of the font's `hhea` table (here per point
-/// of size) times the size, each rounded to the nearest point.
+/// ascent, descent and line gap of [`hhea`] times the size, each rounded to
+/// the nearest point.
 fn hhea_line(texts: impl Iterator<Item = ([f64; 3], f64)>) -> Line {
     let lines = texts.map(|([ascent, descent, gap], size)| Line {
         ascent: (ascent * size).round(),
@@ -1350,19 +1355,93 @@ pub fn wide(c: char) -> bool {
         | 0x1F300..=0x1FAFF | 0x20000..=0x3FFFD)
 }
 
-/// Whether a line may break between `a` and `b`: after a space, on both sides
-/// of a tab, beside an ideograph or kana, but not before closing punctuation
-/// or a small kana, nor after an opening bracket.
-/// ponytail: the common characters of JIS X 4051, not the UAX 14 table.
-fn breaks(a: char, b: char) -> bool {
-    a == ' '
-        || a == '\t'
-        || b == '\t'
-        || (wide(a) || wide(b))
-            && b != ' '
-            && !ignorable(b)
-            && !"、。，．・：；！？）］｝」』】〉》〕ー々ぁぃぅぇぉっゃゅょァィゥェォッャュョ゛゜%,.:;!?)]}".contains(b)
-            && !"（［｛「『【〈《〔([{".contains(a)
+/// What a character is to the place where a line may break ([`breaks`]).
+#[derive(Clone, Copy, PartialEq)]
+enum Sign {
+    Space,
+    Tab,
+    /// `(`, `“`.
+    Open,
+    /// `)`, `”`, `、`.
+    Close,
+    /// `!`, `?`.
+    Mark,
+    /// `,`, `.`, `:`, `;`.
+    Point,
+    /// `"`, `'`, `’`, `«`, `»`.
+    Quote,
+    /// A no-break space or hyphen.
+    Glue,
+    /// `$`, `+`, a `-` with a digit after it.
+    Before,
+    /// `%`, `°`.
+    After,
+    /// Another `-`, `–`, `|`, a small kana.
+    Hyphen,
+    LongDash,
+    Dots,
+    Digit,
+    Letter,
+    /// An ideograph, a kana, a full-width form, an emoji.
+    Wide,
+}
+
+/// What `c` is, with `next` after it.
+fn sign(c: char, next: Option<char>) -> Sign {
+    match c {
+        ' ' => Sign::Space,
+        '\t' => Sign::Tab,
+        'a'..='z' | 'A'..='Z' => Sign::Letter,
+        '0'..='9' => Sign::Digit,
+        '-' if next.is_some_and(|n| n.is_ascii_digit()) => Sign::Before,
+        '(' | '[' | '{' | '“' | '‘' | '‚' | '„' => Sign::Open,
+        '（' | '［' | '｛' | '「' | '『' | '【' | '〈' | '《' | '〔' => Sign::Open,
+        ')' | ']' | '}' | '”' => Sign::Close,
+        '）' | '］' | '｝' | '」' | '』' | '】' | '〉' | '》' | '〕' => Sign::Close,
+        '、' | '。' | '，' | '．' => Sign::Close,
+        '!' | '?' | '！' | '？' => Sign::Mark,
+        ',' | '.' | ':' | ';' => Sign::Point,
+        '"' | '\'' | '’' | '«' | '»' => Sign::Quote,
+        '\u{A0}' | '\u{202F}' | '\u{2011}' => Sign::Glue,
+        '$' | '+' | '€' | '£' | '−' | '±' | '¥' | '¤' | '₩' | '№' | '´' | '＄' | '￥' => {
+            Sign::Before
+        }
+        '%' | '°' | '¢' | '‰' | '′' | '″' | '％' => Sign::After,
+        '-' | '|' | '‐' | '‒' | '–' | '⁄' | '\u{AD}' | '\u{200B}' => Sign::Hyphen,
+        '\u{2002}' | '\u{2003}' | '\u{2009}' | '\u{200A}' => Sign::Hyphen,
+        '・' | '：' | '；' | 'ー' | '々' | '〜' | '‼' | '゛' | '゜' | 'ゝ' | 'ゞ' | 'ヽ' | 'ヾ' => {
+            Sign::Hyphen
+        }
+        'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'っ' | 'ゃ' | 'ゅ' | 'ょ' | 'ゎ' => {
+            Sign::Hyphen
+        }
+        'ァ' | 'ィ' | 'ゥ' | 'ェ' | 'ォ' | 'ッ' | 'ャ' | 'ュ' | 'ョ' | 'ヮ' | 'ヵ' | 'ヶ' => {
+            Sign::Hyphen
+        }
+        '—' => Sign::LongDash,
+        '…' | '‥' => Sign::Dots,
+        _ if wide(c) => Sign::Wide,
+        _ => Sign::Letter,
+    }
+}
+
+/// Whether a line may break between `a` and `b`, where `spaced` says that
+/// spaces stand between them. As FileMaker Pro 26.0.1 breaks lines on a Mac
+/// (its PDFs of 3,400 short texts with 186 signs): close to the Unicode rule
+/// (UAX 14), but `“` and `”` are brackets, and `/` is a letter.
+/// 🔸 Scripts that need a dictionary, such as Thai, break at spaces only.
+fn breaks(a: Sign, spaced: bool, b: Sign) -> bool {
+    use Sign::*;
+    match (a, b) {
+        (Tab, _) | (_, Tab) => true,
+        (_, Space | Close | Mark | Point) | (Open, _) => false,
+        (Quote, Open) | (LongDash, LongDash) => false,
+        _ if spaced => true,
+        (Quote | Glue, _) | (_, Quote | Glue | Hyphen) => false,
+        (Before, Open | Letter | Digit | Wide) | (Close | Digit | Wide, After) => false,
+        (Letter | Digit, Letter | Digit | Dots) | (Wide | Dots, Dots) | (Point, Digit) => false,
+        _ => true,
+    }
 }
 
 /// A run's drawn size and horizontal scale.
@@ -1421,10 +1500,10 @@ fn lines_of(b: &TextBlock, fonts: &[FontUse]) -> Vec<Vec<(usize, char)>> {
 }
 
 /// §2.8.5: the lines of `b`, as (run, character), broken at `\r` / `\n`
-/// and, when wrapping, after the last space (or beside a tab, or between two
-/// ideographs) that keeps the line within the width (a word longer than the
-/// line is not split). `adv` gives a character's advance in a run
-/// ([`run_advance`]).
+/// and, when wrapping, at the last place ([`breaks`]: after a space or a
+/// hyphen, beside a tab or an ideograph…) that keeps the line within the
+/// width (a word longer than the line is not split). `adv` gives a
+/// character's advance in a run ([`run_advance`]).
 pub fn wrap_runs(b: &TextBlock, adv: impl Fn(&Run, char) -> f64) -> Vec<Vec<(usize, char)>> {
     wrap_runs_split(b, adv, false)
 }
@@ -1443,12 +1522,17 @@ pub fn wrap_runs_split(
     // The last place inside the current line where it may break, after this
     // character: looked for once, however long a word is.
     let mut cut: Option<usize> = None;
+    // The last sign other than a space, and whether spaces follow it.
+    let (mut before, mut spaced) = (Sign::Letter, false);
     for (ri, r) in b.runs.iter().enumerate() {
-        for c in r.text.chars() {
+        let after = (b.runs.get(ri + 1)).and_then(|r| r.text.chars().next());
+        let mut signs = r.text.chars().peekable();
+        while let Some(c) = signs.next() {
             if c == '\r' || c == '\n' {
                 lines.push(vec![]);
                 w = 0.0;
                 cut = None;
+                (before, spaced) = (Sign::Letter, false);
                 continue;
             }
             if c.is_control() && c != '\t' {
@@ -1465,9 +1549,18 @@ pub fn wrap_runs_split(
                 '\t' => tab_stop(w) >= width,
                 _ => w + cw > width + play,
             };
-            let line = lines.last().map_or(&[][..], Vec::as_slice);
-            if line.last().is_some_and(|l| breaks(l.1, c)) {
-                cut = Some(line.len() - 1);
+            // A variation selector and the like belong to the sign before.
+            if !ignorable(c) || matches!(c, '\u{AD}' | '\u{200B}') {
+                let here = sign(c, signs.peek().copied().or(after));
+                if let Some(last) = lines.last().and_then(|l| l.len().checked_sub(1))
+                    && breaks(before, spaced, here)
+                {
+                    cut = Some(last);
+                }
+                spaced = here == Sign::Space;
+                if !spaced {
+                    before = here;
+                }
             }
             if b.wrap && too_long(w) {
                 if let Some(line) = lines.last_mut()
@@ -1493,6 +1586,11 @@ pub fn wrap_runs_split(
     }
     lines
 }
+
+/// Whether the lines under and through a text and the color behind it are
+/// drawn as FileMaker Pro 26.0.1 draws them in its PDFs on macOS. Elsewhere
+/// they are where it puts them on Windows (F15, at 12 pt).
+const MAC: bool = cfg!(target_os = "macos");
 
 /// §2.8.4–2.8.5: one `q q BT … ET Q Q` per run piece of each line.
 fn block(o: &mut Out, b: &TextBlock, fonts: &mut [FontUse], vis: &Range<f64>) {
@@ -1525,13 +1623,16 @@ fn block(o: &mut Out, b: &TextBlock, fonts: &mut [FontUse], vis: &Range<f64>) {
             continue;
         }
         // Pieces: consecutive characters of one run, a tab on its own, and
-        // where each ends.
+        // where each ends. On macOS, a word underline has a line for each word.
+        let word_ends = |i: usize, s: &str, c: char| {
+            MAC && b.runs[i].face & FACE_WORD_UNDERLINE != 0 && s.ends_with(' ') && c != ' '
+        };
         let mut pieces: Vec<(usize, String, f64)> = vec![];
         let mut full = 0.0;
         for &(i, c) in line {
             full = line_end(full, c, advance(fonts, &b.runs[i], c));
             match pieces.last_mut() {
-                Some((j, s, end)) if *j == i && c != '\t' && s != "\t" => {
+                Some((j, s, end)) if *j == i && c != '\t' && s != "\t" && !word_ends(i, s, c) => {
                     s.push(c);
                     *end = full;
                 }
@@ -1552,17 +1653,24 @@ fn block(o: &mut Out, b: &TextBlock, fonts: &mut [FontUse], vis: &Range<f64>) {
             Align::Right => width - (full - trail),
             Align::Center => (width - (full - trail)) / 2.0,
         };
+        let whole = hhea_line(pieces.iter().filter_map(|(i, ..)| {
+            let r = &b.runs[*i];
+            Some((hhea(&fonts.get(r.font)?.tt), r.size))
+        }));
+        // On macOS, the spaces at a line's end have no line and no color.
+        let marked = if MAC { full - trail } else { full };
         let mut from = 0.0;
         for (i, s, end) in &pieces {
             let r = &b.runs[*i];
             let word = wid(fonts, *i, s.trim_end_matches(' '));
             // A tab shows its highlight, but no line.
             if s != "\t" {
-                run(o, r, s, left + from, base, end - from, word, fonts);
+                let wide = end.min(marked) - from;
+                run(o, r, s, left + from, base, wide, word, &whole, fonts);
             } else if let Some(f) = fonts.get(r.font)
                 && r.face & FACE_HIGHLIGHT != 0
             {
-                let gap = highlight(r, f, left + from, base, end - from);
+                let gap = highlight(r, f, &whole, left + from, base, end - from);
                 let _ = write!(o.s, "q\r\n{gap}Q\r\n");
             }
             from = *end;
@@ -1570,23 +1678,33 @@ fn block(o: &mut Out, b: &TextBlock, fonts: &mut [FontUse], vis: &Range<f64>) {
     }
 }
 
-/// The highlight of run `r`, drawn with `f`, `w` wide from `x` on.
-/// 🔸 Its height: the font's ascent to descent.
-fn highlight(r: &Run, f: &FontUse, x: f64, base: f64, w: f64) -> String {
+/// The highlight of run `r`, drawn with `f`, `w` wide from `x` on. On macOS
+/// it is as high as its `line`, in whole points.
+/// 🔸 Elsewhere its height is the font's ascent to descent.
+fn highlight(r: &Run, f: &FontUse, line: &Line, x: f64, base: f64, w: f64) -> String {
     let high = |part: i16| f64::from(part) * r.size / f64::from(f.tt.units);
-    let (top, bottom) = (base - high(f.tt.ascent), base - high(f.tt.descent));
+    let (left, right) = if MAC {
+        (x.round(), (x + w).round())
+    } else {
+        (x, x + w)
+    };
+    let (top, bottom) = if MAC {
+        (base - line.ascent, base + line.descent + line.gap)
+    } else {
+        (base - high(f.tt.ascent), base - high(f.tt.descent))
+    };
     format!(
         "{}{} m\r\n{} l\r\n{} l\r\n{} l\r\nh\r\nf\r\n",
         rgb(&r.highlight),
-        pt(x, top),
-        pt(x + w, top),
-        pt(x + w, bottom),
-        pt(x, bottom)
+        pt(left, top),
+        pt(right, top),
+        pt(right, bottom),
+        pt(left, bottom)
     )
 }
 
-/// One run piece at `x` on baseline `base`, `pw` wide (`word` without
-/// its trailing spaces), with its highlight before and lines after.
+/// One run piece of `line` at `x` on baseline `base`, with its highlight
+/// before and lines after, both `pw` wide (`word` without trailing spaces).
 #[allow(clippy::too_many_arguments)]
 fn run(
     o: &mut Out,
@@ -1596,6 +1714,7 @@ fn run(
     base: f64,
     pw: f64,
     word: f64,
+    line: &Line,
     fonts: &mut [FontUse],
 ) {
     let Some(f) = fonts.get_mut(r.font) else {
@@ -1620,9 +1739,10 @@ fn run(
     }
     let n = o.font(r.font);
     o.s += "q\r\nq\r\n";
-    if r.face & FACE_HIGHLIGHT != 0 {
-        o.s += &highlight(r, f, x, base, pw);
+    if r.face & FACE_HIGHLIGHT != 0 && pw > 0.0 {
+        o.s += &highlight(r, f, line, x, base, pw);
     }
+    let own = hhea_line([(hhea(&f.tt), size)].into_iter());
     let _ = write!(
         o.s,
         "BT\r\n{}{} Tz\r\n1 0 0 -1 {} Tm\r\n/FN{n} {} Tf\r\n<{gids}> Tj\r\nET\r\n",
@@ -1631,27 +1751,38 @@ fn run(
         pt(x, y),
         num(size)
     );
-    let mut line = |dy: f64, len: f64| {
-        let _ = write!(
-            o.s,
-            "1 w\r\n{} m\r\n{} l\r\nS\r\n",
-            pt(x, y + dy),
-            pt(x + len, y + dy)
-        );
+    let mut line = |y: f64, thick: f64, len: f64| {
+        if len > 0.0 {
+            let _ = write!(
+                o.s,
+                "{} w\r\n{} m\r\n{} l\r\nS\r\n",
+                num(thick),
+                pt(x, y),
+                pt(x + len, y)
+            );
+        }
     };
+    // On macOS, a raised text has its line where the text beside it has.
+    let under = if MAC { y.max(base) + 2.0 } else { y + 1.0 };
     if r.face & FACE_UNDERLINE != 0 {
-        line(1.0, pw);
+        line(under, 1.0, pw);
     }
     if r.face & FACE_WORD_UNDERLINE != 0 {
-        line(1.0, word);
+        line(under, 1.0, word);
     }
     if r.face & FACE_DOUBLE_UNDERLINE != 0 {
-        line(1.0, pw);
-        line(3.0, pw);
+        line(under, 1.0, pw);
+        line(under + 2.0, 1.0, pw);
     }
     if r.face & FACE_STRIKE != 0 {
-        // 🔸 5 pt above the baseline at 12 pt, scaled with the size.
-        line(-5.0 * r.size / 12.0, pw);
+        let (up, thick) = if MAC {
+            let thick = (size / 12.0).floor().max(1.0);
+            (own.ascent / 2.0 - thick, thick)
+        } else {
+            // 🔸 5 pt above the baseline at 12 pt, scaled with the size.
+            (5.0 * r.size / 12.0, 1.0)
+        };
+        line(y - up, thick, pw);
     }
     o.s += "Q\r\nQ\r\n";
 }
@@ -3106,6 +3237,93 @@ mod tests {
             disc(Geometry::Rect { radius: 100.0 }),
             disc(Geometry::Round([20.0; 4]))
         );
+    }
+
+    /// Where FileMaker Pro 26.0.1 breaks lines: how many letters fit (an
+    /// ideograph takes two), and a text with `¦` where it starts a new line.
+    #[test]
+    fn lines_break_where_filemakers_do() {
+        for (fit, lines) in [
+            (6, "Rose ¦Garden ¦555¦-123¦-4567 ¦or 555¦-123¦-4568"),
+            (21, "rose_garden@example.¦com and tulip.¦bed@example.org"),
+            (
+                9,
+                "http:¦//www.¦example.¦com/garde¦n/list.¦html?¦bed=3&row¦=12",
+            ),
+            (8, "Path: ¦/Users/r¦ose/Gard¦en/beds¦-2026.¦txt"),
+            (19, "C:¦\\Garden\\Beds\\Tulips ¦2026.txt"),
+            (12, "12/31/2026 ¦11:59:59 PM ¦and 2026-12¦-31"),
+            (11, "$1,234.56 ¦and -¦$1,234.56 ¦and ¦($1,234.56)"),
+            (8, "well-¦known, ¦half-¦open, ¦twenty-¦one"),
+            (7, "and/or, ¦he/she, ¦3/4 ¦cup, ¦1/2 ¦inch"),
+            (6, "U.S.¦A., e.¦g. ¦this, ¦i.e. ¦that, ¦a.m. ¦or p.¦m."),
+            (5, "(a) ¦one ¦(b) ¦two ¦[c] ¦three ¦{d} ¦four"),
+            (8, "Don't, ¦can't, ¦O'Neil's ¦\"quoted ¦words\" ¦here"),
+            (5, "wait.¦.. ¦what?¦! ¦No!!! ¦Yes??¦?"),
+            (7, "a=b¦+c*d/e-¦f"),
+            (8, "x<y>z ¦<<Name>> ¦end"),
+            (5, "50% ¦off, ¦100% ¦sure, ¦#1 ¦and ¦#23"),
+            (6, "rose & ¦tulip, ¦R&D, ¦AT&T"),
+            (6, "one;¦two;¦three: ¦four:¦five"),
+            (6, "one,¦two,¦three, ¦four,¦five"),
+            (6, "one.¦two.¦three. ¦four.¦five"),
+            (6, "1.234.¦567,89 ¦and ¦1,234,¦567.89"),
+            (17, "3.14159265358979"),
+            (8, "555.123.¦4567 555 ¦123 4567"),
+            (5, "+1 ¦(555) ¦123¦-4567 ¦ext. ¦89"),
+            (9, "A-1, B¦-22, C¦-333, 1-¦A, 22-B, ¦333-C"),
+            (7, "Mary-¦Jane ¦Smith-¦Jones"),
+            (7, "rose–¦tulip—¦lily … ¦end"),
+            (7, "«rose» ¦“tulip” ¦‘lily’"),
+            (17, "self*evident ¦under_score_name"),
+            (11, "key=value;¦key2=value2"),
+            (5, "a|b|c ¦and ¦a\\b\\c"),
+            (8, "~/garden ¦^caret ¦`tick`"),
+            (6, "No. 5, ¦p. 12, ¦pp. 3¦-4"),
+            (5, "1st, ¦2nd, ¦3rd, ¦4th"),
+            (5, "H2O, ¦CO2, ¦B12, ¦4x4"),
+            (6, "12:30¦-13:45¦, 9am¦-5pm"),
+            (7, "#garden ¦@rose"),
+            (5, "12 x ¦34 x ¦56"),
+            (5, "100°C ¦50€ ¦£20"),
+            (17, "01234567890123456¦78901234567890"),
+            (19, "abcdefghijklmnopqrs¦tuvwxyzabcdefghi"),
+            (5, "Row 1¦-2-3¦-4-5¦-6-7¦-8-9¦-10"),
+            (7, "rose-¦tulip-¦lily-¦daisy-¦iris-¦poppy"),
+            (10, "-5 -12 ¦-345 ¦(-6789) -¦-10"),
+            // Across a space.
+            (5, "c ¦ccx )¦bbb"),
+            (5, "c ¦ccx ,¦bbb"),
+            (5, "c ¦ccx !¦bbb"),
+            (5, "c ccx ¦%bbb"),
+            (5, "c ccx ¦-bbb"),
+            (5, "c ccx ¦|bbb"),
+            (5, "c ccx ¦\"bbb"),
+            (6, "c ¦cc\" (b¦bb"),
+            (6, "c ¦cc» “b¦bb"),
+            (6, "c cc” ¦“bbb"),
+            (6, "c cc¦“ (bbb"),
+            (6, "c cc¦$ )bbb"),
+            (6, "c cc¦— —bbb"),
+        ] {
+            let text = lines.replace('¦', "");
+            let b = TextBlock {
+                bounds: Bounds {
+                    top: 0.0,
+                    left: 0.0,
+                    bottom: 10.0,
+                    right: f64::from(fit) + 0.25,
+                },
+                runs: vec![Run::new(&text, 0, 10.0)],
+                align: Align::Left,
+                wrap: true,
+            };
+            let got = wrap_runs_split(&b, |_, c| if wide(c) { 2.0 } else { 1.0 }, true);
+            let got = got
+                .into_iter()
+                .map(|l| l.into_iter().map(|x| x.1).collect());
+            assert_eq!(got.collect::<Vec<String>>().join("¦"), lines);
+        }
     }
 
     /// Text without spaces breaks between ideographs, closing punctuation

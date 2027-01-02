@@ -656,11 +656,107 @@ fn tabs_lead_to_their_stops() {
         let text = block(b(0.0, 0.0, 200.0, 300.0), text, Align::Left, false);
         doc(&write(&[page(vec![text])], &fonts)).flat(0)
     };
-    let gap = "q 1 1 0 rg 6 0 m 36 0 l 36 12 l 6 12 l h f Q";
+    let gap = here(
+        "q 1 1 0 rg 6 -0.4 m 36 -0.4 l 36 11.6 l 6 11.6 l h f Q",
+        "q 1 1 0 rg 6 0 m 36 0 l 36 12 l 6 12 l h f Q",
+    );
     let highlighted = marked(FACE_HIGHLIGHT);
     assert!(highlighted.contains(gap), "{highlighted}");
     let underlined = marked(FACE_UNDERLINE);
     assert_eq!(underlined.matches(" l S").count(), 2, "{underlined}");
+}
+
+/// What is expected on macOS, and elsewhere.
+fn here<T>(mac: T, elsewhere: T) -> T {
+    if cfg!(target_os = "macos") {
+        mac
+    } else {
+        elsewhere
+    }
+}
+
+/// The PDFs of FileMaker Pro 26.0.1 on a Mac: the lines and the color of
+/// texts side by side in two sizes, at a line's end and between words.
+#[cfg(target_os = "macos")]
+#[test]
+fn lines_and_color_stand_as_on_a_mac() {
+    let regular = face(400, 0, false);
+    let fonts = [Font {
+        name: "Synth",
+        family: "Synth",
+        data: &regular,
+    }];
+    let drawn = |face: u16, texts: &[(&str, f64, u16)]| {
+        let piece = |&(text, size, more): &(&str, f64, u16)| run(text, 0, size, face | more);
+        let runs = texts.iter().map(piece).collect();
+        let text = block(b(0.0, 0.0, 200.0, 300.0), runs, Align::Left, false);
+        doc(&write(&[page(vec![text])], &fonts)).flat(0)
+    };
+    // (Ascent 0.8 and descent 0.2 of the size: the line's baseline is at 19.2.)
+    let two = [("ab ", 12.0, 0), ("cd", 24.0, 0)];
+    let raised = [
+        ("ab", 12.0, 0),
+        ("c", 12.0, FACE_SUPERSCRIPT),
+        ("d", 12.0, FACE_SUBSCRIPT),
+    ];
+    for (face, texts, lines) in [
+        (
+            FACE_UNDERLINE,
+            &two[..],
+            &["1 w 0 21.2 m 15 21.2 l S", "1 w 15 21.2 m 39 21.2 l S"][..],
+        ),
+        (
+            FACE_DOUBLE_UNDERLINE,
+            &two,
+            &["1 w 15 21.2 m 39 21.2 l S 1 w 15 23.2 m 39 23.2 l S"],
+        ),
+        (
+            FACE_STRIKE,
+            &two,
+            &["1 w 0 15.2 m 15 15.2 l S", "2 w 15 11.7 m 39 11.7 l S"],
+        ),
+        (
+            FACE_HIGHLIGHT,
+            &two,
+            &[
+                "0 0.2 m 15 0.2 l 15 24.2 l 0 24.2 l h f",
+                "15 0.2 m 39 0.2 l 39 24.2 l 15 24.2 l h f",
+            ],
+        ),
+        (
+            FACE_WORD_UNDERLINE,
+            &[("ab  cd ", 12.0, 0)],
+            &["1 w 0 11.6 m 12 11.6 l S", "1 w 18 11.6 m 30 11.6 l S"],
+        ),
+        (
+            FACE_UNDERLINE,
+            &[("ab ", 12.0, 0), ("  ", 12.0, 0)],
+            &["1 w 0 11.6 m 12 11.6 l S"],
+        ),
+        (
+            FACE_UNDERLINE,
+            &raised,
+            &[
+                "1 w 0 11.6 m 12 11.6 l S",
+                "1 w 12 11.6 m 15.5 11.6 l S",
+                "1 w 15.5 14.6 m 19 14.6 l S",
+            ],
+        ),
+    ] {
+        let page = drawn(face, texts);
+        for line in lines {
+            assert!(page.contains(line), "{line}: {page}");
+        }
+        let count = page
+            .matches(if face == FACE_HIGHLIGHT {
+                " h f"
+            } else {
+                " l S"
+            })
+            .count();
+        let more = usize::from(face == FACE_DOUBLE_UNDERLINE) * 3;
+        assert_eq!(count, lines.len() + more, "{page}");
+    }
 }
 
 /// F09: container with a JPEG; §2.8.1 second stream; XObject sharing.
@@ -1224,23 +1320,35 @@ fn f15(t: &mut Tally, fonts: &[Font], reg: usize) {
     let s = d.flat(0);
     // Baseline 9.6 (ascent 0.8 × 12); "ab " = 15 pt, "ab" = 12 pt.
     t.check(
-        "F15 underline: 1 w at y+1 after ET, trailing space included",
-        s.contains("ET 1 w 0 10.6 m 15 10.6 l S Q Q"),
+        "F15 underline: 1 w at y+1 after ET, trailing space included (macOS: y+2, without it)",
+        s.contains(here(
+            "ET 1 w 0 11.6 m 12 11.6 l S Q Q",
+            "ET 1 w 0 10.6 m 15 10.6 l S Q Q",
+        )),
         || s.clone(),
     );
     t.check(
         "F15 word underline: without the trailing space",
-        s.contains("ET 1 w 0 10.6 m 12 10.6 l S Q Q"),
+        s.contains(here(
+            "ET 1 w 0 11.6 m 12 11.6 l S Q Q",
+            "ET 1 w 0 10.6 m 12 10.6 l S Q Q",
+        )),
         String::new,
     );
     t.check(
-        "F15 double underline: y+1 and y+3",
-        s.contains("ET 1 w 0 10.6 m 15 10.6 l S 1 w 0 12.6 m 15 12.6 l S Q Q"),
+        "F15 double underline: y+1 and y+3 (macOS: y+2 and y+4)",
+        s.contains(here(
+            "ET 1 w 0 11.6 m 12 11.6 l S 1 w 0 13.6 m 12 13.6 l S Q Q",
+            "ET 1 w 0 10.6 m 15 10.6 l S 1 w 0 12.6 m 15 12.6 l S Q Q",
+        )),
         String::new,
     );
     t.check(
-        "F15 strikethrough: y−5",
-        s.contains("ET 1 w 0 4.6 m 12 4.6 l S Q Q"),
+        "F15 strikethrough: y−5 (macOS: half the ascent less 1)",
+        s.contains(here(
+            "ET 1 w 0 5.6 m 12 5.6 l S Q Q",
+            "ET 1 w 0 4.6 m 12 4.6 l S Q Q",
+        )),
         String::new,
     );
     t.check(
@@ -1250,7 +1358,10 @@ fn f15(t: &mut Tally, fonts: &[Font], reg: usize) {
     );
     t.check(
         "F15 highlight: f rectangle in the highlight colour before the text",
-        s.contains("q q 1 1 0 rg 0 0 m 12 0 l 12 12 l 0 12 l h f BT"),
+        s.contains(here(
+            "q q 1 1 0 rg 0 -0.4 m 12 -0.4 l 12 11.6 l 0 11.6 l h f BT",
+            "q q 1 1 0 rg 0 0 m 12 0 l 12 12 l 0 12 l h f BT",
+        )),
         String::new,
     );
     let tx = texts(&ops(&d.content(0)));
