@@ -1184,7 +1184,8 @@ such a file (`<<TO::Field>>` there) and FileMaker's display.
   `<Text><Options>`) has bit 8 set exactly when the text holds stored
   references (Meetings, Contacts, Assets: 22 of 22 merge texts, 0 of 62
   others): a file written without it shows the reference itself in
-  FileMaker Pro.
+  FileMaker Pro. With bit 8 the text also wraps at the object's width, as
+  with bit 2; with neither it stays on one line.
   🔸 Field ids above 255 and the meaning of `0003D`/`01` are unseen.
   Writing (FileMaker Server checks, `fms_corpus`): such a text object has
   text options 10 (bit `0x8` with the templates' 2); an edited text is
