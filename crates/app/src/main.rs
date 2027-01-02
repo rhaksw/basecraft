@@ -4841,6 +4841,7 @@ impl App {
                                     return s.to_string();
                                 }
                                 let set = (found_set, sort_keys, sum);
+                                let rec = (rec, mode == Mode::Find);
                                 live_words(doc, &globals, o, (s, &rank), cto, rec, set)
                             };
                             draw_text(&painter, o, lk, r, words);
@@ -4906,6 +4907,7 @@ impl App {
                 let whole = (s, &std::cell::Cell::new(0));
                 let over = sum_over(o);
                 let set = (found_set, sort_keys, over);
+                let rec = (rec, mode == Mode::Find);
                 live_words(doc, &globals, o, whole, cto, rec, set)
             } else {
                 s.to_string()
@@ -5238,12 +5240,18 @@ fn live_words(
     o: &fmp12::layouts::LayoutObject,
     (s, rank): (&str, &std::cell::Cell<usize>),
     cto: u32,
-    rec: Option<usize>,
+    (rec, find): (Option<usize>, bool),
     set: Summed,
 ) -> String {
     let s = s.replace("{{1015}}", "?");
     let s = print::placeholders(&doc.db, o, (&s, rank), cto, rec, Some(set.0));
     let how = (o.merges_names(), o.format.as_ref());
+    // A request shows no field's value there (LAY-02 §2.4, MG19, MG20).
+    let field = |open, inner: &str| {
+        let named = how.0 || fmp12::layouts::merge_ref(inner).is_some();
+        (find && open == '<' && named && !inner.starts_with("$$")).then(String::new)
+    };
+    let s = fmstore::merge::scan(&s, field);
     merge_fields(doc, globals, &s, how, cto, rec, set)
 }
 

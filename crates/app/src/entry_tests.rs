@@ -6289,10 +6289,11 @@ fn a_merged_date_is_in_the_active_form() {
 }
 
 /// A field or table deleted since is named in Browse and Preview, in a text
-/// and in a field object, as in FileMaker.
+/// and in a field object, as in FileMaker. In Find mode a text leaves out its
+/// fields, these and others, and keeps its variables.
 #[test]
 fn missing_fields_are_named() {
-    for mode in [Mode::Browse, Mode::Preview] {
+    for mode in [Mode::Browse, Mode::Preview, Mode::Find] {
         let mut app = no_portal(bills(1, 0, 1));
         let to = app.occ().unwrap().0;
         let l = &mut app.doc.as_mut().unwrap().layouts[app.layout];
@@ -6304,13 +6305,20 @@ fn missing_fields_are_named() {
             l.objects[i + 2].field = Some((to.into(), f.into(), 1));
         }
         let mut h = run(app);
-        h.state_mut().mode = Some(mode);
+        match mode {
+            Mode::Find => h.state_mut().enter_find(),
+            _ => h.state_mut().mode = Some(mode),
+        }
         h.run_steps(3);
         let drawn = |s: &str| {
             let shapes = h.output().shapes.iter();
             let same = |c: &&egui::epaint::ClippedShape| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == s);
             shapes.filter(same).count()
         };
+        if mode == Mode::Find {
+            assert_eq!(drawn("A  b"), 2);
+            continue;
+        }
         for what in ["<Field Missing>", "<Table Missing>"] {
             assert_eq!(drawn(&format!("A {what} b")), 1, "{mode:?} {what}");
             assert_eq!(drawn(what), 1, "{mode:?} {what}");

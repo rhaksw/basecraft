@@ -83,8 +83,8 @@ struct Naming {
     asks: bool,
 }
 
-/// The heights of the header row and of a row where the file keeps none, but
-/// on a Mac ([`made_heights`]).
+/// The heights of the header row and of a row where the file keeps none, on
+/// Linux (elsewhere [`made_heights`]).
 const HEIGHTS: (f64, f64) = (25.0, 22.0);
 /// The rows' left margin and the « + » column.
 const MARGIN: f32 = 23.0;
@@ -280,7 +280,7 @@ fn kept_table(d: &Doc, layout: &Layout, field: (u32, u32)) -> Table {
 
 /// The heights of the header row and of a row of `layout`'s table.
 fn heights(db: &engine::Database, layout: &Layout) -> (f32, f32) {
-    let made = || match cfg!(target_os = "macos") {
+    let made = || match cfg!(any(windows, target_os = "macos")) {
         true => made_heights(db, layout, form_objects(layout).into_iter().map(Some)),
         false => HEIGHTS,
     };

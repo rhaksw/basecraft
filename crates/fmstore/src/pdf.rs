@@ -136,7 +136,14 @@ impl Line {
 /// the screen and on paper. `None` where its rule isn't known yet: there
 /// [`LEADING`] and [`line_box`] stand in for it.
 pub fn line<'a>(texts: impl IntoIterator<Item = (&'a [u8], f64)>) -> Option<Line> {
-    // 🔸 Windows: its own text metrics of the font (issue 87).
+    if cfg!(windows) {
+        let lines = texts.into_iter().filter_map(|(file, size)| {
+            let t = TrueType::parse(file)?;
+            Some(windows_line(&t, size))
+        });
+        return Some(lines.reduce(Line::with).unwrap_or_default());
+    }
+    // 🔸 Linux, where there is no FileMaker to compare with.
     cfg!(target_os = "macos").then(|| {
         hhea_line(texts.into_iter().filter_map(|(file, size)| {
             let t = TrueType::parse(file)?;
@@ -144,6 +151,25 @@ pub fn line<'a>(texts: impl IntoIterator<Item = (&'a [u8], f64)>) -> Option<Line
             Some(([em(t.ascent), -em(t.descent), em(t.line_gap)], size))
         }))
     })
+}
+
+/// FileMaker's rule on Windows (LAY-04 §2.6.2, in PDFs of FileMaker Pro
+/// 26.0.1): the font's own whole heights at this size, from its `VDMX` table
+/// (OpenType), and its line gap to the nearest point, less what the heights of
+/// `OS/2` have more than those of `hhea`.
+/// 🔸 A font without such a table: the heights of `OS/2`, to the nearest point.
+fn windows_line(t: &TrueType, size: f64) -> Line {
+    let em = |v: i32| f64::from(v) * size / f64::from(t.units);
+    let [up, down] = t.win.map(i32::from);
+    let (ascent, descent) = t
+        .whole_heights(size.round() as u16)
+        .unwrap_or_else(|| (em(up).round(), em(down).round()));
+    let more = up + down - (i32::from(t.ascent) - i32::from(t.descent));
+    Line {
+        ascent,
+        descent,
+        gap: em(i32::from(t.line_gap) - more).round().max(0.0),
+    }
 }
 
 /// FileMaker's rule on macOS, from Preview of FileMaker Pro 26.0.1: the
@@ -2643,6 +2669,8 @@ pub struct TrueType<'a> {
     pub ascent: i16,
     pub descent: i16,
     pub line_gap: i16,
+    /// OS/2 `usWinAscent` and `usWinDescent`, else those of `hhea`.
+    win: [u16; 2],
     pub cap_height: i16,
     pub x_height: i16,
     /// xMin, yMin, xMax, yMax.
@@ -2694,6 +2722,12 @@ impl<'a> TrueType<'a> {
             .and_then(|t| be32(t, 4))
             .map_or(0.0, |v| f64::from(v as i32) / 65536.0);
         let fixed_pitch = post.and_then(|t| be32(t, 12)).is_some_and(|v| v != 0);
+        let win = |o| tables.get(b"OS/2").and_then(|t| be16(t, o));
+        let low = i16at(hhea, 6)?;
+        let win = [
+            win(74).unwrap_or(ascent.unsigned_abs()),
+            win(76).unwrap_or(low.unsigned_abs()),
+        ];
         let os2 = tables
             .get(b"OS/2")
             .filter(|t| be16(t, 0).is_some_and(|v| v >= 2));
@@ -2708,7 +2742,8 @@ impl<'a> TrueType<'a> {
             ],
             long_loca: be16(head, 50)? == 1,
             ascent,
-            descent: i16at(hhea, 6)?,
+            descent: low,
+            win,
             line_gap: i16at(hhea, 8)?,
             metrics: be16(hhea, 34)?,
             num_glyphs: be16(tables.get(b"maxp")?, 4)?,
@@ -2726,6 +2761,27 @@ impl<'a> TrueType<'a> {
     /// The bytes it was read from.
     pub fn data(&self) -> &'a [u8] {
         self.data
+    }
+
+    /// The `VDMX` table's heights above and below the baseline at `size`, in
+    /// whole pixels of a screen as fine across as down.
+    fn whole_heights(&self, size: u16) -> Option<(f64, f64)> {
+        let t = *self.tables.get(b"VDMX")?;
+        let n = usize::from(be16(t, 4)?);
+        let square = |i: &usize| {
+            let [_, x, from, to] = t[6 + 4 * i..][..4] else {
+                return false;
+            };
+            x == 0 || (from..=to).contains(&x)
+        };
+        t.get(..6 + 6 * n)?;
+        let i = (0..n).find(square)?;
+        let group = t.get(usize::from(be16(t, 6 + 4 * n + 2 * i)?)..)?;
+        let rows = group.get(4..)?.as_chunks::<6>().0;
+        let mut rows = rows.iter().take(usize::from(be16(group, 0)?));
+        let row = rows.find(|r| be16(*r, 0) == Some(size))?;
+        let at = |o| be16(row, o).map(|v| f64::from(v as i16));
+        Some((at(2)?, -at(4)?))
     }
 
     /// `c`'s glyph (cmap formats 4 and 12), 0 (.notdef) when unmapped.
@@ -3070,6 +3126,52 @@ mod tests {
         let tt = TrueType::parse(&data).unwrap();
         let glyphs = ['\u{1F5FF}', '\u{1F601}', '\u{1F603}', '\u{20001}', 'a'];
         assert_eq!(glyphs.map(|c| tt.glyph(c)), [0, 8, 0, 41, 0]);
+    }
+
+    /// Line to line in PDFs of FileMaker Pro 26.0.1 on Windows (LAY-04 §2.6.2,
+    /// LAY-07 §2.8.1), with the computer's own fonts.
+    #[cfg(windows)]
+    #[test]
+    fn windows_lines() {
+        let fonts = std::path::Path::new(&std::env::var("SystemRoot").unwrap()).join("Fonts");
+        for (font, seen) in [
+            (
+                "arial",
+                &[
+                    (9., 12.),
+                    (10., 13.),
+                    (11., 14.),
+                    (12., 15.),
+                    (14., 16.),
+                    (16., 19.),
+                    (18., 22.),
+                    (24., 28.),
+                ][..],
+            ),
+            ("times", &[(10., 12.), (12., 16.)]),
+            ("verdana", &[(12., 14.)]),
+        ] {
+            let Ok(file) = std::fs::read(fonts.join(font).with_extension("ttf")) else {
+                continue;
+            };
+            for (size, high) in seen {
+                let line = line([(&file[..], *size)]).unwrap();
+                assert_eq!(line.height(), *high, "{font} {size}");
+            }
+        }
+        // Bytes that end too early, or that lie, are no table.
+        let t = |vdmx: &'static [u8]| TrueType {
+            tables: BTreeMap::from([(*b"VDMX", vdmx)]),
+            ..TrueType::parse(&std::fs::read(fonts.join("arial.ttf")).unwrap().leak()[..]).unwrap()
+        };
+        for bad in [
+            &[][..],
+            &[0; 6],
+            &[0, 0, 0, 9, 0, 9],
+            &[0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 99],
+        ] {
+            assert_eq!(t(bad).whole_heights(12), None);
+        }
     }
 
     /// Line to line in FileMaker Pro 26.0.1 on a Mac: ten fonts at ten sizes,

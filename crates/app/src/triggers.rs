@@ -657,6 +657,8 @@ fn keystroke(e: &egui::Event, mods: egui::Modifiers) -> Option<(String, egui::Mo
                 PageUp => 2,
                 PageDown => 3,
                 End => 4,
+                // (On Windows, SCR-04 §2.8.)
+                Insert => 5,
                 Backspace => 8,
                 Tab => 9,
                 Enter if crate::editing::keypad_enter() => 10,
@@ -706,12 +708,12 @@ mod tests {
             Some("\r".into())
         );
         assert_eq!(keystroke(&k(egui::Key::A), none), None);
-        // Home, Page Up, Page Down and End; a function key on a Mac.
+        // Home, Page Up, Page Down, End and Insert; a function key on a Mac.
         let code = |key| keystroke(&k(key), none).map(|x| x.0.chars().map(u32::from).sum());
-        use egui::Key::{End, F1, F5, Home, PageDown, PageUp};
+        use egui::Key::{End, F1, F5, Home, Insert, PageDown, PageUp};
         assert_eq!(
-            [Home, PageUp, PageDown, End].map(code),
-            [1, 2, 3, 4].map(Some)
+            [Home, PageUp, PageDown, End, Insert].map(code),
+            [1, 2, 3, 4, 5].map(Some)
         );
         let mac = cfg!(target_os = "macos");
         assert_eq!([F1, F5].map(code), [63236, 63240].map(|c| mac.then_some(c)));
