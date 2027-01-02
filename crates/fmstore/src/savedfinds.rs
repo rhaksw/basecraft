@@ -10,8 +10,9 @@
 //!   and go to each of them at the first change.
 //! - [`read_finds`]: the entries `06/<id>` (`06` key `00` = `01` + the
 //!   request count, `06/<n>` one key per criterion `00` + occurrence
-//!   [`id_value`] + field [`id_value`] → text XOR-5A, `05` key `00` the
-//!   found count on 4 bytes), `06` key `00` the last id, the recent order
+//!   [`id_value`] + field [`id_value`] → text XOR-5A, `05` the set of the
+//!   requests' numbers, as in a step: FileMaker shows only the requests it
+//!   names), `06` key `00` the last id, the recent order
 //!   `01` (keys `01`…`18`, `02` + id, oldest first) and the names `03`
 //!   (id → name XOR-5A) of those that come from a saved find.
 //! - [`record_find`] (§2.2: a find identical to a listed one moves it to
@@ -33,7 +34,9 @@
 //!   find run again only its own;
 //! - `5d/0000/11/18` key `18`, seen as 1 after a first delete, counts the
 //!   deletes;
-//! - re-running a find rewrites its found count;
+//! - up to 0.1.6 BaseCraft wrote the found count in `05`, and FileMaker
+//!   showed no criteria: the first change to the finds sets it right
+//!   ([`set_numbers`]);
 //! - the request node key `FC` = `01 01` is written on new entries, an
 //!   existing one is kept;
 //! - within a request, the manager's summary joins criteria with ` ET `;
@@ -68,7 +71,7 @@ pub const CLEAR_RECENT: &str = "Effacer toutes les recherches récentes";
 
 const ENTRIES: u8 = 0x06;
 const REQUESTS: u8 = 0x06;
-const FOUND: u8 = 0x05;
+const NUMBERS: u8 = 0x05;
 const ORDER: u8 = 0x01;
 const NAMES: u8 = 0x03;
 const FC: u8 = 0xFC;
@@ -114,8 +117,6 @@ fn entry(root: &[Key], id: u32) -> FullKey {
 pub struct Find {
     pub id: u32,
     pub requests: Vec<StoredRequest>,
-    /// `05` key `00`; `None` for older entries (key `01` empty, 🔸).
-    pub found: Option<u32>,
     /// A saved find's name, or the one a recent find was run under.
     pub name: Option<String>,
 }
@@ -298,14 +299,11 @@ fn entries(m: &Items, root: &[Key], name: impl Fn(u32) -> Option<String>) -> BTr
                 r.criteria.push((f, decode_text(v).unwrap_or_default()));
             }
         }
-        let found = get(m, join(&at_e, &[&[FOUND], &[0]]))
-            .and_then(|v| Some(u32::from_be_bytes(v.as_slice().try_into().ok()?)));
         out.insert(
             id,
             Find {
                 id,
                 requests: reqs.into_values().collect(),
-                found,
                 name: name(id),
             },
         );
@@ -348,7 +346,6 @@ fn add_entry(m: &mut Items, root: &[Key], f: &Find) {
     put(m, join(root, &[&[0]]), id_value(f.id).unwrap_or_default());
     let e = entry(root, f.id);
     write_requests(m, &e, &f.requests);
-    set_found(m, &e, f.found.unwrap_or(0));
 }
 
 /// Writes the requests node `06` of entry `e`, replacing what was there.
@@ -371,11 +368,42 @@ fn write_requests(m: &mut Items, e: &[Key], requests: &[StoredRequest]) {
         }
         put(m, join(&n, &[&[FC]]), vec![1, 1]);
     }
+    set_numbers(m, e);
 }
 
-fn set_found(m: &mut Items, e: &[Key], found: u32) {
-    let at = join(e, &[&[FOUND], &[0]]);
-    put(m, at, found.to_be_bytes().to_vec());
+/// Writes `05` of entry `e`: the set of the numbers of its requests.
+fn set_numbers(m: &mut Items, e: &[Key]) {
+    let (at, rq) = (join(e, &[&[NUMBERS]]), join(e, &[&[REQUESTS]]));
+    let numbers: BTreeSet<u32> = (m.keys())
+        .filter(|k| k.full.starts_with(&rq))
+        // Key `00` (how many) is a value, not a request.
+        .filter(|k| k.full.len() > rq.len() + usize::from(k.kind == ItemKind::Value))
+        .filter_map(|k| parse_key_number(&k.full[rq.len()]))
+        .collect();
+    crate::tables::remove_under(m, &at);
+    markers(m, &at);
+    for (k, v) in crate::postings::set_entries(&numbers) {
+        put(m, join(&at, &[&k]), v);
+    }
+}
+
+/// [`set_numbers`] of every find, the recent ones and each account's.
+fn set_all_numbers(m: &mut Items) {
+    let (recent, a) = (at(&[&[ENTRIES]]), accounts());
+    let is_find = |full: &[Key]| {
+        (full.starts_with(&recent) && full.len() == recent.len() + 2)
+            || (full.starts_with(&a)
+                && full.len() == a.len() + 5
+                && full[a.len() + 1] == [OWN_FINDS])
+    };
+    let finds: BTreeSet<FullKey> = (m.keys())
+        .filter(|k| k.kind == ItemKind::Marker && is_find(&k.full))
+        .filter(|k| k.full.last().is_some_and(|l| *l == [REQUESTS]))
+        .map(|k| k.full[..k.full.len() - 1].to_vec())
+        .collect();
+    for e in finds {
+        set_numbers(m, &e);
+    }
 }
 
 /// Rewrites `01` as `recent` (oldest first), capped at [`KEEP`]; the
@@ -406,12 +434,7 @@ fn set_order(m: &mut Items, mut recent: Vec<u32>) {
 
 /// §2.2 on `m`: a performed find, run from the saved find `label`; returns
 /// its entry id.
-pub fn record_in(
-    m: &mut Items,
-    requests: &[StoredRequest],
-    found: u32,
-    label: Option<&str>,
-) -> u32 {
+pub fn record_in(m: &mut Items, requests: &[StoredRequest], label: Option<&str>) -> u32 {
     let (requests, root) = (normalize(requests), at(&[&[ENTRIES]]));
     let f = finds_of(m, ADMIN);
     let same = f.recent.iter().rev().copied().find(|id| {
@@ -437,7 +460,6 @@ pub fn record_in(
         }
         id
     });
-    set_found(m, &entry(&root, id), found);
     let mut recent = f.recent;
     recent.retain(|&r| r != id);
     recent.push(id);
@@ -454,22 +476,21 @@ fn edit<T>(
     let mut m = before.clone();
     let out = f(&mut m);
     if m != before {
+        set_all_numbers(&mut m);
         commit(file, &before, &m, layout)?;
     }
     Ok(out)
 }
 
-/// A find performed with `requests`, which found `found` records, run from
-/// the saved find `label`: added at the top of the recent order, or moved
+/// A find performed with `requests`, run from the saved find `label`: added at the top of the recent order, or moved
 /// there when identical to a listed find. Returns the entry id.
 pub fn record_find(
     file: &mut Vec<u8>,
     requests: &[StoredRequest],
-    found: u32,
     label: Option<&str>,
     layout: Layout,
 ) -> Result<u32, UpdateError> {
-    edit(file, layout, |m| record_in(m, requests, found, label))
+    edit(file, layout, |m| record_in(m, requests, label))
 }
 
 /// *Enregistrer* in [`SAVE_TITLE`]: a new find of account `n` named `name`.
@@ -478,21 +499,19 @@ pub fn save_find(
     file: &mut Vec<u8>,
     n: u32,
     requests: &[StoredRequest],
-    found: u32,
     name: &str,
     layout: Layout,
 ) -> Result<u32, UpdateError> {
-    edit(file, layout, |m| save_in(m, n, requests, found, name))
+    edit(file, layout, |m| save_in(m, n, requests, name))
 }
 
 /// [`save_find`] on `m`.
-pub fn save_in(m: &mut Items, n: u32, requests: &[StoredRequest], found: u32, name: &str) -> u32 {
+pub fn save_in(m: &mut Items, n: u32, requests: &[StoredRequest], name: &str) -> u32 {
     give_to_accounts(m, n);
     let id = last_id(m, &own_finds(n)).map_or(1, |l| l + 1);
     let f = Find {
         id,
         requests: normalize(requests),
-        found: Some(found),
         name: None,
     };
     put_saved(m, n, &f, name);
@@ -501,7 +520,8 @@ pub fn save_in(m: &mut Items, n: u32, requests: &[StoredRequest], found: u32, na
 
 /// Writes saved find `f` of account `n` (§2.4.1): `5e` the find, `5d/0000`
 /// key `03` empty, `11/01` the name, `11/03` the ids in the order made (key
-/// `00` how many, those deleted since too), then [`count_saved`].
+/// `00` the last, those deleted since too), `11/18` empty, then
+/// [`count_saved`].
 fn put_saved(m: &mut Items, n: u32, f: &Find, name: &str) {
     add_entry(m, &own_finds(n), f);
     put(m, own(n, &[&[3]]), vec![]);
@@ -510,10 +530,12 @@ fn put_saved(m: &mut Items, n: u32, f: &Find, name: &str) {
     let made = last_id(m, &order).unwrap_or(0) + 1;
     put(m, join(&order, &[&[0]]), id_value(made).unwrap_or_default());
     put(m, entry(&order, made), id_value(f.id).unwrap_or_default());
+    markers(m, &own(n, &[&[0x11], &[0x18]]));
     count_saved(m, n);
 }
 
-/// `11` key `04`: one less than the saved finds there are, absent for 0.
+/// `11` key `04` (🔸 its meaning, FileMaker reads a file without it): one less
+/// than the saved finds there are, absent for 0.
 fn count_saved(m: &mut Items, n: u32) {
     let more = under(m, &own(n, &[&[0x11], &[1]]), 1)
         .count()

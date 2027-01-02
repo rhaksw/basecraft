@@ -826,22 +826,15 @@ impl App {
     }
 
     /// FND-08 §2.2: a find performed on occurrence `to` with `reqs` that
-    /// found `found` records joins the recent finds at the top (an identical one moves
+    /// found any or no record joins the recent finds at the top (an identical one moves
     /// there), under the name of the saved find `saved` it was run from.
-    pub(crate) fn remember_find(
-        &mut self,
-        saved: Option<&str>,
-        to: u32,
-        reqs: &[engine::Request],
-        found: usize,
-    ) {
+    pub(crate) fn remember_find(&mut self, saved: Option<&str>, to: u32, reqs: &[engine::Request]) {
         let stored = self.stored(to, reqs);
         if saved.is_none() && sf::normalize(&stored).is_empty() {
             return;
         }
-        let n = u32::try_from(found).unwrap_or(u32::MAX);
         let lay = fmstore::update::Layout::default();
-        let id = self.edit_finds(false, |b| sf::record_find(b, &stored, n, saved, lay));
+        let id = self.edit_finds(false, |b| sf::record_find(b, &stored, saved, lay));
         if let Some(id) = id {
             self.m5.find_session.shown(id);
             self.keep_cleared_finds();
@@ -937,7 +930,7 @@ impl App {
         let reqs = self.stored(self.layout_occurrence(), &self.app_requests());
         let lay = fmstore::update::Layout::default();
         let who = self.finds_account();
-        self.edit_finds(true, |b| sf::save_find(b, who, &reqs, 0, name, lay));
+        self.edit_finds(true, |b| sf::save_find(b, who, &reqs, name, lay));
     }
 
     /// View › View as Form / List / Table and the toolbar's buttons. The file
@@ -1628,8 +1621,6 @@ pouvez également modifier les critères qui seront enregistrés.",
             None => self.m5.save_name = Some(name),
             Some(true) => {
                 let reqs = std::mem::take(&mut self.m5.save_reqs);
-                let found = self.occ().map_or(0, |o| self.found(o).len());
-                let found = u32::try_from(found).unwrap_or(u32::MAX);
                 let name = name.trim().to_string();
                 let lay = fmstore::update::Layout::default();
                 let who = self.finds_account();
@@ -1639,10 +1630,10 @@ pouvez également modifier les critères qui seront enregistrés.",
                         sf::update_in(&mut m.now, who, id, &reqs, &name);
                     }
                     (None, Some(m)) => {
-                        m.sel = Some(sf::save_in(&mut m.now, who, &reqs, found, &name));
+                        m.sel = Some(sf::save_in(&mut m.now, who, &reqs, &name));
                     }
                     (_, None) => {
-                        self.edit_finds(true, |b| sf::save_find(b, who, &reqs, found, &name, lay));
+                        self.edit_finds(true, |b| sf::save_find(b, who, &reqs, &name, lay));
                     }
                 }
             }
@@ -2176,8 +2167,7 @@ recherche enregistrée ou en modifier les critères de recherche.",
                 .chain((2..).map(|i| format!("{base} {i}")))
                 .find(|n| !taken(n))
                 .unwrap_or_default();
-            let found = f.found.unwrap_or(0);
-            m.sel = Some(sf::save_in(&mut m.now, who, &f.requests, found, &name));
+            m.sel = Some(sf::save_in(&mut m.now, who, &f.requests, &name));
         }
         match done {
             None => self.m5.finds_manager = Some(m),

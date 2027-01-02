@@ -180,16 +180,16 @@ fn fnd08_vectors() {
 
     // ---- R01, R02 ----
     let mut f = file();
-    let jean = ok(record_find(&mut f, &one("jean"), 3, None, lay()));
-    ok(record_find(&mut f, &one("Marie"), 3, None, lay()));
-    ok(record_find(&mut f, &one("dup"), 0, None, lay()));
+    let jean = ok(record_find(&mut f, &one("jean"), None, lay()));
+    ok(record_find(&mut f, &one("Marie"), None, lay()));
+    ok(record_find(&mut f, &one("dup"), None, lay()));
     t.check(
         "R01 recent dup, Marie, jean",
         labels(&f, &s0) == ["dup", "Marie", "jean"],
         || format!("{:?}", labels(&f, &s0)),
     );
     t.check("R01 first id 80 24", jean == 164, || jean.to_string());
-    let again = ok(record_find(&mut f, &one("jean"), 3, None, lay()));
+    let again = ok(record_find(&mut f, &one("jean"), None, lay()));
     let fs = ok(read_finds(&f, sf::ADMIN));
     t.check(
         "R02 jean to the top, no duplicate",
@@ -216,7 +216,7 @@ fn fnd08_vectors() {
         criteria_label(&r04) == "jean; OU Marie",
         || criteria_label(&r04),
     );
-    let id4 = ok(record_find(&mut f, &r04, 6, None, lay()));
+    let id4 = ok(record_find(&mut f, &r04, None, lay()));
     let e = format!(
         "02/5D/10/06/{}",
         x(&ok(fmstore::tables::key_number(id4).ok_or(())))
@@ -241,7 +241,7 @@ fn fnd08_vectors() {
         proposed == "jean; OU Marie",
         || proposed.clone(),
     );
-    let saved = ok(save_find(&mut f, sf::ADMIN, &r04, 6, "SF_Test", lay()));
+    let saved = ok(save_find(&mut f, sf::ADMIN, &r04, "SF_Test", lay()));
     let m = menu(&ok(read_finds(&f, sf::ADMIN)), &s0);
     t.check(
         "R05 menu and 03 name",
@@ -295,7 +295,7 @@ fn fnd08_vectors() {
         || format!("{rows:?}"),
     );
     let mut f = rt.file.clone();
-    ok(save_find(&mut f, sf::ADMIN, &one("dup"), 0, "Alpha", lay()));
+    ok(save_find(&mut f, sf::ADMIN, &one("dup"), "Alpha", lay()));
     let by = |o: &ManagerOrder| -> Vec<String> {
         ok(sf::manager(&f, sf::ADMIN, o))
             .into_iter()
@@ -355,7 +355,7 @@ fn fnd08_vectors() {
         f == bytes && labels(&f, &FindSession::default()) == labels(&f, &s0),
         || "file".into(),
     );
-    let id = ok(record_find(&mut f, &one("new"), 0, None, lay()));
+    let id = ok(record_find(&mut f, &one("new"), None, lay()));
     s.shown(id);
     t.check(
         "R08 a new find shows after clearing",
@@ -365,7 +365,7 @@ fn fnd08_vectors() {
 
     // ---- R09, menu 10 ----
     for i in 0..30 {
-        ok(record_find(&mut f, &one(&format!("f{i}")), 0, None, lay()));
+        ok(record_find(&mut f, &one(&format!("f{i}")), None, lay()));
     }
     let fs = ok(read_finds(&f, sf::ADMIN));
     let shown = labels(&f, &s0);
@@ -386,13 +386,13 @@ fn fnd08_vectors() {
 
     // ---- round trip of the tree ----
     let mut g = file();
-    for (reqs, n) in [(one("jean"), 3), (r03.clone(), 1), (r04.clone(), 6)] {
-        ok(record_find(&mut g, &reqs, n, None, lay()));
+    for reqs in [one("jean"), r03.clone(), r04.clone()] {
+        ok(record_find(&mut g, &reqs, None, lay()));
     }
-    let gs = ok(save_find(&mut g, sf::ADMIN, &r04, 6, "SF_Test", lay()));
+    let gs = ok(save_find(&mut g, sf::ADMIN, &r04, "SF_Test", lay()));
     let mut omit = one("x");
     omit[0].omit = true;
-    ok(record_find(&mut g, &omit, 5, None, lay()));
+    ok(record_find(&mut g, &omit, None, lay()));
     let back = ok(read_finds(&g, sf::ADMIN));
     let want: Vec<Vec<StoredRequest>> = vec![one("jean"), r03, r04.clone(), omit];
     let got: Vec<_> = back
@@ -405,7 +405,6 @@ fn fnd08_vectors() {
         got == want
             && back.saved[&gs].name.as_deref() == Some("SF_Test")
             && back.saved[&gs].requests == r04
-            && back.finds[&164].found == Some(3)
             && back.last_id == Some(167),
         || format!("{back:?}"),
     );
@@ -418,8 +417,8 @@ fn fnd08_vectors() {
 #[test]
 fn the_managers_changes_keep_the_others() {
     let mut f = file();
-    let a = ok(save_find(&mut f, sf::ADMIN, &one("a"), 1, "A", lay()));
-    let b = ok(save_find(&mut f, sf::ADMIN, &one("b"), 1, "B", lay()));
+    let a = ok(save_find(&mut f, sf::ADMIN, &one("a"), "A", lay()));
+    let b = ok(save_find(&mut f, sf::ADMIN, &one("b"), "B", lay()));
     let was = ok(sf::node(&f));
     let mut now = was.clone();
     let before = f.clone();
@@ -429,7 +428,7 @@ fn the_managers_changes_keep_the_others() {
     assert_eq!(f, before);
     assert!(sf::update_in(&mut now, sf::ADMIN, a, &one("z"), "A2"));
     assert!(sf::delete_in(&mut now, sf::ADMIN, b));
-    ok(save_find(&mut f, sf::ADMIN, &one("c"), 1, "C", lay()));
+    ok(save_find(&mut f, sf::ADMIN, &one("c"), "C", lay()));
     ok(sf::write_changes(&mut f, &was, &now, lay()));
     let finds = ok(read_finds(&f, sf::ADMIN));
     let saved = finds.saved().map(|s| {
@@ -445,9 +444,9 @@ fn the_managers_changes_keep_the_others() {
 fn each_account_keeps_its_saved_finds() {
     let mut f = file();
     let at = |rest: &str| format!("17/01/05/03/{rest}");
-    assert_eq!(ok(save_find(&mut f, 3, &one("a"), 1, "A", lay())), 1);
+    assert_eq!(ok(save_find(&mut f, 3, &one("a"), "A", lay())), 1);
     assert_eq!(val(&f, &at("5D/0000/11/04")), None, "one find");
-    assert_eq!(ok(save_find(&mut f, 3, &one("b"), 2, "B", lay())), 2);
+    assert_eq!(ok(save_find(&mut f, 3, &one("b"), "B", lay())), 2);
     let names = |f: &[u8], n: u32| -> Vec<String> {
         let finds = ok(read_finds(f, n));
         finds.saved().filter_map(|s| s.name.clone()).collect()
@@ -462,7 +461,7 @@ fn each_account_keeps_its_saved_finds() {
         ("5D/0000/11/03/02", "01 02"),
         ("5D/0000/11/04", "00 00 00 01"),
         ("5E/0000/00", "01 02"),
-        ("5E/0000/02/05/00", "00 00 00 02"),
+        ("5E/0000/02/05/01", ""),
         ("5E/0000/02/06/01/0003D000010106", "38"),
     ] {
         assert_eq!(val(&f, &at(key)), Some(hex(want)), "{key}");
@@ -473,11 +472,11 @@ fn each_account_keeps_its_saved_finds() {
     assert!(!sf::delete_in(&mut now, sf::ADMIN, 2), "not Admin's");
     assert!(sf::delete_in(&mut now, 3, 2));
     ok(sf::write_changes(&mut f, &was, &now, lay()));
-    assert_eq!(val(&f, &at("5E/0000/02/05/00")), None);
+    assert_eq!(val(&f, &at("5E/0000/02/05/01")), None);
     assert_eq!(val(&f, &at("5D/0000/11/04")), None);
     assert_eq!(val(&f, &at("5D/0000/11/03/02")), Some(hex("01 02")));
     assert_eq!(val(&f, &at("5D/0000/11/18/18")), Some(hex("00 00 00 01")));
-    assert_eq!(ok(save_find(&mut f, 3, &one("c"), 1, "C", lay())), 3);
+    assert_eq!(ok(save_find(&mut f, 3, &one("c"), "C", lay())), 3);
     assert_eq!(names(&f, 3), ["A", "C"]);
 }
 
@@ -490,7 +489,7 @@ fn saved_finds_from_before_go_to_every_account() {
     // Another account, with a value that is none of ours.
     let other = ItemKey::value(k("17/01/05/03/04"));
     ok(put(&mut f, other, hex("AB"), lay()));
-    let id = ok(record_find(&mut f, &one("a"), 1, None, lay()));
+    let id = ok(record_find(&mut f, &one("a"), None, lay()));
     let name = format!(
         "02/5D/10/03/{}",
         x(&fmstore::tables::key_number(id).unwrap_or_default())
@@ -504,8 +503,32 @@ fn saved_finds_from_before_go_to_every_account() {
         (names(&f, 2), names(&f, 3)),
         (vec!["A".into()], vec!["A".into()])
     );
-    ok(save_find(&mut f, 2, &one("b"), 1, "B", lay()));
+    ok(save_find(&mut f, 2, &one("b"), "B", lay()));
     assert_eq!(names(&f, 2), ["A", "B"]);
     assert_eq!(names(&f, 3), ["A"]);
     assert_eq!(val(&f, "17/01/05/03/04"), Some(hex("AB")));
+}
+
+/// A find of BaseCraft 0.1.6 had its found count where the numbers of its
+/// requests belong, and FileMaker showed it without criteria: the next change
+/// to the finds sets that right, and a find of FileMaker's stays as it is.
+#[test]
+fn the_numbers_of_the_requests_are_set_right() {
+    let mut f = file();
+    let k = |s: &str| -> FullKey { s.split('/').map(hex).collect() };
+    let two = [one("a"), one("b")].concat();
+    ok(record_find(&mut f, &one("a"), None, lay()));
+    ok(save_find(&mut f, sf::ADMIN, &two, "A", lay()));
+    let places = ["02/5D/10/06/8024/05", "17/01/05/02/5E/0000/01/05"];
+    let (one_of, two_of) = (format!("{}/01", places[0]), format!("{}/00", places[1]));
+    assert_eq!(val(&f, &one_of), Some(vec![]));
+    assert_eq!(val(&f, &two_of), Some(hex("00 00 00 06")));
+    for at in places {
+        let count = ItemKey::value(k(&format!("{at}/00")));
+        ok(put(&mut f, count, hex("00 00 00 01"), lay()));
+    }
+    ok(record_find(&mut f, &one("c"), None, lay()));
+    assert_eq!(val(&f, &format!("{}/00", places[0])), None);
+    assert_eq!(val(&f, &one_of), Some(vec![]));
+    assert_eq!(val(&f, &two_of), Some(hex("00 00 00 06")));
 }

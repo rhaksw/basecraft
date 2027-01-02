@@ -3312,8 +3312,8 @@ impl App {
         let reqs = self.requests_now();
         // (A trigger of the find can go to another layout.)
         let to = self.layout_occurrence();
-        if let Some(n) = self.find_combined(None) {
-            self.remember_find(saved.as_deref(), to, &reqs, n);
+        if self.find_combined(None).is_some() {
+            self.remember_find(saved.as_deref(), to, &reqs);
         }
     }
 
