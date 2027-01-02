@@ -278,6 +278,80 @@ fn entered(text: &str, change: impl Fn(&mut App)) -> [Vec<String>; 2] {
     [words, lines.into_iter().map(|l| l.0).collect()]
 }
 
+/// Where the first letter `c` in the notes field is.
+fn letter(h: &Harness<'_, App>, c: char) -> Rect {
+    let b = places(h).1;
+    let shapes = h.output().shapes.iter();
+    // (A styled line has a copy that only shows words in a bold face.)
+    let seen = |s: &egui::text::LayoutSection| s.format.color.a() > 0;
+    let texts = shapes.filter_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.job.sections.iter().any(seen) => Some(t),
+        _ => None,
+    });
+    texts
+        .flat_map(|t| t.galley.rows.iter().map(|row| (t.pos, row)))
+        .flat_map(|(at, row)| row.glyphs.iter().map(move |g| (at + row.pos.to_vec2(), g)))
+        .filter(|(_, g)| g.chr == c)
+        .map(|(at, g)| g.logical_rect().translate(at.to_vec2()))
+        .find(|r| b.contains(r.center()))
+        .unwrap()
+}
+
+/// What follows a tab stays at its stop while the field is edited. A click
+/// finds both halves of the gap, the insertion point after a tab is at the
+/// stop, and a selection covers the gap.
+#[test]
+fn a_tab_is_as_wide_as_its_gap() {
+    for styled in [false, true] {
+        let text = "ab\tcd\t";
+        let mut app = notes(text, 60.0, |_| {});
+        if styled {
+            let d = app.doc.as_mut().unwrap();
+            let (t, f) = nom(d);
+            let mut st = engine::Styled::plain(text);
+            let mut red = fmstore::styled::CharStyle::plain(12, [200, 0, 0, 255]);
+            red.set_mask(fmstore::styled::mask::COLOR);
+            st.chars = vec![(0, red)];
+            d.db.set_styled(t, 0, engine::rep_key(f, 1), Some(st));
+        }
+        let mut h = run(app);
+        let [a, b, c, d] = ['a', 'b', 'c', 'd'].map(|c| letter(&h, c));
+        let stop = |x: f32, n: f32| (-0.6..1.6).contains(&(x - a.left() - 36.0 * n));
+        assert!(stop(c.left(), 1.0), "{a:?} {c:?}");
+        press(&mut h, c.left_center() - egui::vec2(3.0, 0.0));
+        h.run_steps(4);
+        assert_eq!(selected(&h), (3, 3));
+        assert_eq!(letter(&h, 'c').left(), c.left());
+        press(&mut h, b.right_center() + egui::vec2(3.0, 0.0));
+        h.run_steps(4);
+        assert_eq!(selected(&h), (2, 2));
+        key(&mut h, Key::End);
+        assert_eq!(selected(&h), (6, 6));
+        let cursor = h.output().platform_output.ime.unwrap().cursor_rect;
+        assert!(stop(cursor.center().x, 2.0), "{a:?} {cursor:?}");
+        h.key_press_modifiers(M::SHIFT, Key::ArrowLeft);
+        h.run_steps(2);
+        assert_eq!(selected(&h), (6, 5));
+        let color = h.ctx.global_style().visuals.selection.bg_fill;
+        let mut marked = Rect::NOTHING;
+        for s in &h.output().shapes {
+            let egui::Shape::Text(t) = &s.shape else {
+                continue;
+            };
+            for row in &t.galley.rows {
+                let at = (t.pos + row.pos.to_vec2()).to_vec2();
+                for v in &row.visuals.mesh.vertices {
+                    if v.color == color {
+                        marked.extend_with(v.pos + at);
+                    }
+                }
+            }
+        }
+        assert!((marked.left() - d.right()).abs() < 0.6, "{d:?} {marked:?}");
+        assert!(stop(marked.right(), 2.0), "{a:?} {marked:?}");
+    }
+}
+
 /// A text of one line that gets a second one: both stay when it is left.
 #[test]
 fn a_second_line_stays_where_it_was_typed() {
