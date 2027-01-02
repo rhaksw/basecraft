@@ -503,8 +503,11 @@ pub fn text_faces(own: &Props, text: &Props) -> u16 {
         is(prop::UNDERLINE, 1, face::UNDERLINE)
             | is(prop::UNDERLINE, 2, face::WORD_UNDERLINE)
             | is(prop::UNDERLINE, 3, face::DOUBLE_UNDERLINE)
-            | is(prop::FONT_STRETCH, 2, face::EXTEND)
-            | is(prop::FONT_STRETCH, 3, face::CONDENSE)
+            | match p.enum_value(prop::FONT_STRETCH) {
+                Some(2 | 9..=11) => face::EXTEND,
+                Some(3..=7) => face::CONDENSE,
+                _ => 0,
+            }
             | is(prop::FONT_VARIANT, 2, face::SMALL_CAPS)
             | is(prop::TEXT_TRANSFORM, 2, face::UPPERCASE | face::LOWERCASE)
             | is(prop::TEXT_TRANSFORM, 3, face::UPPERCASE)

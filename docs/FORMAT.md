@@ -1781,7 +1781,7 @@ written into a local style and read back from FileMaker's XML
 | 36 | border-image-source | 12 | ✅ |
 | 64 | font-family | font id − 128 (`[25]`) | ✅ |
 | 65 | font-weight | 1 normal, 2 bold, 3 `100`, 4 `200` | ✅ |
-| 66 | font-stretch | 2 wider, 3 narrower | ✅ |
+| 66 | font-stretch | 1 normal, 2 wider, 3 narrower; 4 to 7 as 3, 8 as 1, 9 to 11 as 2 (drawn at 90, 100 and 110 % of the width) | ✅ |
 | 67 | font-style | 1 normal, 2 italic | ✅ |
 | 68 | font-variant | 2 small-caps | ✅ |
 | 69 | font-size | length | ✅ |
