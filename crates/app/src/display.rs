@@ -419,16 +419,16 @@ impl Words<'_> {
         };
         let (bold, italic) = self.style();
         let own = face(self.family.as_deref(), bold, italic);
-        let all = TrueType::parse(&own.data)
-            .map_or(0.0, |t| t.width(self.text, f64::from(self.size)) as f32);
-        wider * all / self.text.chars().count().max(1) as f32
+        let text = self.text.replace('\t', "");
+        let all =
+            TrueType::parse(&own.data).map_or(0.0, |t| t.width(&text, f64::from(self.size)) as f32);
+        wider * all / text.chars().count().max(1) as f32
     }
 }
 
-/// How many characters each line of a text in several styles has, broken in
-/// `width` points where [`render`] breaks a plain one. (Control characters
-/// other than a tab are not drawn, and not counted.)
-pub fn broken(words: &[Words<'_>], width: f32) -> Vec<usize> {
+/// `words` as the printed page takes them, each piece in a face that has its
+/// characters, and the faces.
+fn runs_of(words: &[Words<'_>]) -> (Vec<pdf::Run>, Vec<Arc<Font>>) {
     let mut fonts: Vec<Arc<Font>> = Vec::new();
     let mut runs = Vec::new();
     for w in words {
@@ -449,11 +449,23 @@ pub fn broken(words: &[Words<'_>], width: f32) -> Vec<usize> {
             });
         }
     }
+    (runs, fonts)
+}
+
+/// How wide a character of a run is on the printed page.
+fn advance<'a>(fonts: &'a [Arc<Font>]) -> impl Fn(&pdf::Run, char) -> f64 + 'a {
     let faces: Vec<_> = fonts.iter().map(|f| TrueType::parse(&f.data)).collect();
-    let advance = |r: &pdf::Run, c: char| {
+    move |r, c| {
         let tt = faces.get(r.font).and_then(Option::as_ref);
         tt.map_or(0.0, |tt| pdf::run_advance(tt, r, c))
-    };
+    }
+}
+
+/// How many characters each line of a text in several styles has, broken in
+/// `width` points where [`render`] breaks a plain one. (Control characters
+/// other than a tab are not drawn, and not counted.)
+pub fn broken(words: &[Words<'_>], width: f32) -> Vec<usize> {
+    let (runs, fonts) = runs_of(words);
     let block = pdf::TextBlock {
         bounds: Bounds {
             top: 0.0,
@@ -465,8 +477,111 @@ pub fn broken(words: &[Words<'_>], width: f32) -> Vec<usize> {
         align: Align::Left,
         wrap: true,
     };
-    let lines = pdf::wrap_runs_split(&block, advance, true);
+    let lines = pdf::wrap_runs_split(&block, advance(&fonts), true);
     lines.iter().map(Vec::len).collect()
+}
+
+/// Where the tabs of a line of `words` lead, in points from its start: to
+/// the stops of the printed page.
+pub fn stops(words: &[Words<'_>]) -> Vec<f32> {
+    if !words.iter().any(|w| w.text.contains('\t')) {
+        return Vec::new();
+    }
+    let (runs, fonts) = runs_of(words);
+    run_stops(&runs, &fonts)
+}
+
+/// [`stops`] of a line of `runs`.
+fn run_stops(runs: &[pdf::Run], fonts: &[Arc<Font>]) -> Vec<f32> {
+    if !runs.iter().any(|r| r.text.contains('\t')) {
+        return Vec::new();
+    }
+    let advance = advance(fonts);
+    let mut w = 0.0;
+    let mut stops = Vec::new();
+    for r in runs {
+        for c in r.text.chars() {
+            w = pdf::line_end(w, c, advance(r, c));
+            if c == '\t' {
+                stops.push(w as f32);
+            }
+        }
+    }
+    stops
+}
+
+/// The galley of the line `job` where its tabs lead to `stops`. egui makes a
+/// tab as wide as four spaces.
+pub fn tabbed(ctx: &egui::Context, job: egui::text::LayoutJob, stops: &[f32]) -> Arc<egui::Galley> {
+    use egui::emath::GuiRounding as _;
+    use egui::text::{LayoutJob, TextFormat};
+    let lay = |job: LayoutJob| ctx.fonts_mut(|f| f.layout_job(job));
+    if stops.is_empty() {
+        return lay(job);
+    }
+    let mut line = LayoutJob {
+        text: String::new(),
+        sections: Vec::new(),
+        ..job.clone()
+    };
+    let mut stops = stops.iter();
+    // How much further than egui puts it the next piece starts.
+    let mut more = 0.0;
+    // The color behind each tab, and how far it goes beyond the letters.
+    let mut behind = Vec::new();
+    for s in &job.sections {
+        more += s.leading_space;
+        let text = job.text.get(s.byte_range.start.0..s.byte_range.end.0);
+        for piece in text.unwrap_or_default().split_inclusive('\t') {
+            let words = piece.trim_end_matches('\t');
+            if !words.is_empty() {
+                line.append(words, std::mem::take(&mut more), s.format.clone());
+            }
+            if words.len() < piece.len() {
+                // FileMaker draws no line under the gap, but colors all of it:
+                // that is done below, when its width is known.
+                behind.push((s.format.background, s.format.expand_bg));
+                let bare = TextFormat {
+                    background: Color32::TRANSPARENT,
+                    underline: Stroke::NONE,
+                    strikethrough: Stroke::NONE,
+                    ..s.format.clone()
+                };
+                line.append("\t", std::mem::take(&mut more), bare);
+                let here = lay(line.clone()).rows.first().map_or(0.0, |r| r.size.x);
+                more = stops.next().map_or(0.0, |stop| stop - here);
+            }
+        }
+    }
+    let mut g = Arc::unwrap_or_clone(lay(line));
+    for row in &mut g.rows {
+        let row = Arc::make_mut(&mut row.row);
+        row.size.x += more;
+        // A click finds the gap, and the insertion point goes to its end.
+        let mut next = row.size.x;
+        for glyph in row.glyphs.iter_mut().rev() {
+            if glyph.chr == '\t' {
+                glyph.advance_width = next - glyph.pos.x;
+                let (color, around) = behind.pop().unwrap_or_default();
+                if color != Color32::TRANSPARENT {
+                    // Behind the letters, as egui does it for a selection.
+                    let rect = (glyph.logical_rect().expand(around))
+                        .round_to_pixels(ctx.pixels_per_point());
+                    let v = &mut row.visuals;
+                    v.mesh.add_colored_rect(rect, color);
+                    if let Some(over) = v.mesh.indices.get_mut(v.glyph_index_start..) {
+                        over.rotate_right(6);
+                    }
+                    v.glyph_index_start += 6;
+                    v.mesh_bounds |= rect;
+                    g.mesh_bounds |= rect;
+                }
+            }
+            next = glyph.pos.x;
+        }
+    }
+    g.rect.max.x += more;
+    Arc::new(g)
 }
 
 /// The width of `text` on one line in `lk`'s font.
@@ -1029,8 +1144,9 @@ fn block(p: &egui::Painter, b: &pdf::TextBlock, fonts: &[Arc<Font>]) {
         };
         if wider != 0.0 {
             let w = |c| p.ctx().fonts_mut(|f| f.glyph_width(&fmt.font_id, c));
-            let all: f32 = text.chars().map(w).sum();
-            fmt.extra_letter_spacing = wider * all / text.chars().count().max(1) as f32;
+            let letters = || text.chars().filter(|c| *c != '\t');
+            let all: f32 = letters().map(w).sum();
+            fmt.extra_letter_spacing = wider * all / letters().count().max(1) as f32;
         }
         job.append(&text, 0.0, fmt);
     }
@@ -1044,8 +1160,11 @@ fn block(p: &egui::Painter, b: &pdf::TextBlock, fonts: &[Arc<Font>]) {
         job.wrap.max_width = r.width() * z;
         job.halign = halign;
     }
-    let mut text = egui::epaint::TextShape::new(Pos2::ZERO, p.layout_job(job), Color32::BLACK);
-    let galley = text.galley.clone();
+    let stops: Vec<_> = (run_stops(&b.runs, fonts).iter())
+        .map(|stop| stop * z)
+        .collect();
+    let galley = tabbed(p.ctx(), job, &stops);
+    let mut text = egui::epaint::TextShape::new(Pos2::ZERO, galley.clone(), Color32::BLACK);
     if z != 1.0 {
         text.transform(egui::emath::TSTransform::from_scaling(1.0 / z));
     }

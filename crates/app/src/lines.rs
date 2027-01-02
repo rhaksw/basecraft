@@ -155,6 +155,12 @@ fn unseen(ui: &egui::Ui, galley: &Galley) -> Arc<Galley> {
     let mut clear = Arc::unwrap_or_clone(clear);
     for (row, seen) in clear.rows.iter_mut().zip(&galley.rows) {
         row.pos = seen.pos;
+        // (A tab is as wide as its gap.)
+        let row = Arc::make_mut(&mut row.row);
+        row.size.x = seen.size.x;
+        for (glyph, seen) in row.glyphs.iter_mut().zip(&seen.glyphs) {
+            glyph.advance_width = seen.advance_width;
+        }
     }
     Arc::new(clear)
 }
@@ -168,7 +174,7 @@ fn plain(
     marks: &[Range<usize>],
     color: Color32,
 ) -> Vec<Part> {
-    let laid = |line: &Line, pieces: &[(&str, bool)]| {
+    let laid = |line: &Line, pieces: &[(&str, bool)], stops: &[f32]| {
         let mut job = LayoutJob {
             keep_trailing_whitespace: true,
             ..Default::default()
@@ -187,12 +193,15 @@ fn plain(
             };
             job.append(s, 0.0, format);
         }
-        ui.fonts_mut(|f| f.layout_job(job))
+        crate::display::tabbed(ui.ctx(), job, stops)
     };
     // As drawn: at the font's own height.
-    let plain = |s: &str| ui.fonts_mut(|f| f.layout_no_wrap(s.into(), lk.font(), color));
+    let plain = |s: &str, stops: &[f32]| {
+        let job = LayoutJob::simple(s.into(), lk.font(), color, f32::INFINITY);
+        crate::display::tabbed(ui.ctx(), job, stops)
+    };
     // How far below its top the baseline of a line is, drawn and here.
-    let drawn = plain("X");
+    let drawn = plain("X", &[]);
     let base = |galley: &Galley| {
         let glyph = galley.rows.first().and_then(|row| row.row.glyphs.first());
         glyph.map_or(0.0, |g| g.pos.y)
@@ -211,15 +220,16 @@ fn plain(
                 from = b;
             }
             pieces.push((&text[from..line.at.end], false));
-            let galley = laid(line, &pieces);
+            let stops = lk.stops(&text[line.at.clone()]);
+            let galley = laid(line, &pieces, &stops);
             let drop = *drop.get_or_insert_with(|| {
-                let here = base(&laid(line, &[("X", false)]));
+                let here = base(&laid(line, &[("X", false)], &[]));
                 base(&drawn).round_to_pixels(pixels) - here.round_to_pixels(pixels)
             });
             // As drawn, a line's last spaces do not count.
             let words = match lk.align {
                 0 => Rect::ZERO,
-                _ => plain(text[line.at.clone()].trim_end_matches(' ')).rect,
+                _ => plain(text[line.at.clone()].trim_end_matches(' '), &stops).rect,
             };
             let x = [
                 line.room.left(),

@@ -426,7 +426,7 @@ impl Look {
 
     /// [`Self::paint_text`] clipped to `clip`.
     fn paint_text_in(&self, painter: &egui::Painter, r: Rect, clip: Rect, text: &str) {
-        if !self.simple() {
+        if !self.simple() || text.contains('\t') {
             let none = (&[][..], &[][..]);
             return self.paint_runs_in(painter, (r, clip), text, none, false, str::to_string);
         }
@@ -573,7 +573,8 @@ impl Look {
         wrap: bool,
         f: impl Fn(&str) -> String,
     ) {
-        if !wrap && runs.is_empty() && aligns.iter().all(|a| *a == 0) && self.simple() {
+        let plain = runs.is_empty() && aligns.iter().all(|a| *a == 0) && self.simple();
+        if plain && !wrap && !text.contains('\t') {
             let text = fmp12::layouts::filled(text, f);
             return self.paint_text_in(painter, r, clip, &text);
         }
@@ -596,7 +597,6 @@ impl Look {
         wrap: bool,
         f: impl Fn(&str) -> String,
     ) -> Vec<(Part, Arc<egui::Galley>)> {
-        let lay = |job| ctx.fonts_mut(|f| f.layout_job(job));
         let c = self.content_rect(r);
         // How much higher the last line is than its spacing makes it.
         let mut more = 0.0;
@@ -617,6 +617,8 @@ impl Look {
                     .collect();
             }
             for line in &lines {
+                let stops = crate::display::stops(&self.words(line));
+                let lay = |job| crate::display::tabbed(ctx, job, &stops);
                 let (job, bold, made) = self.styled_job(line);
                 let (bold, _) = self.placed(lay(bold), &made);
                 let galley;
@@ -664,6 +666,11 @@ impl Look {
         words
     }
 
+    /// Where the tabs of a plain line lead ([`crate::display::stops`]).
+    pub fn stops(&self, line: &str) -> Vec<f32> {
+        crate::display::stops(&self.words(&[(line.to_string(), CharStyle::default())]))
+    }
+
     /// The family list, size and faces of words in style `st`.
     fn type_of(&self, st: &CharStyle) -> (Option<String>, f32, u16) {
         use fmp12::layouts::face;
@@ -678,21 +685,24 @@ impl Look {
         (family, size, faces)
     }
 
+    /// `words` for the functions that measure them.
+    fn words<'a>(&self, words: &'a [(String, CharStyle)]) -> Vec<Words<'a>> {
+        let typed = |(text, st): &'a (String, CharStyle)| {
+            let (family, size, faces) = self.type_of(st);
+            Words {
+                text,
+                family,
+                size,
+                faces,
+            }
+        };
+        words.iter().map(typed).collect()
+    }
+
     /// The words of a paragraph, cut into the lines of a box `width` points
     /// wide, where those of a plain text are ([`crate::display::broken`]).
     fn broken(&self, words: &[(String, CharStyle)], width: f32) -> Vec<Vec<(String, CharStyle)>> {
-        let typed: Vec<_> = (words.iter())
-            .map(|(text, st)| {
-                let (family, size, faces) = self.type_of(st);
-                Words {
-                    text,
-                    family,
-                    size,
-                    faces,
-                }
-            })
-            .collect();
-        let mut lengths = crate::display::broken(&typed, width).into_iter();
+        let mut lengths = crate::display::broken(&self.words(words), width).into_iter();
         let mut left = lengths.next().unwrap_or(0);
         let mut lines = Vec::new();
         let mut line = Vec::new();
@@ -1460,6 +1470,126 @@ mod tests {
             }
         }
         assert!(after_hyphens > 0);
+    }
+
+    /// What follows a tab stands at the next half inch from the start of its
+    /// line, and as far after it as the line was after a whole point
+    /// (FileMaker Pro 26.0.1 on a Mac): in a plain text, a text with styles
+    /// and a label, left, centred and right.
+    #[test]
+    fn tabs_lead_to_their_stops() {
+        use fmstore::styled::{attr, mask};
+        let text = "Oak\t2 trees\tNorth\rElderberry\t9\r\tPine";
+        let mut value = engine::Styled::plain(text);
+        let mut red = fmstore::styled::CharStyle::plain(12, [200, 0, 0, 255]);
+        red.set_mask(mask::COLOR | mask::UNDERLINE | mask::HIGHLIGHT);
+        red.set_attr(attr::UNDERLINE, true);
+        red.set_attr(attr::HIGHLIGHT, true);
+        let mut plain = fmstore::styled::CharStyle::plain(12, [0, 0, 0, 255]);
+        plain.set_mask(0);
+        value.chars = vec![(0, plain), (4, red), (13, plain)];
+        let field = fmp12::layouts::LayoutObject {
+            kind: fmp12::layouts::kind::FIELD,
+            ..Default::default()
+        };
+        let galleys = |paint: &dyn Fn(&egui::Painter)| {
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(Default::default(), |ui| paint(ui.painter()));
+            out.textures_delta.clear();
+            let seen = |t: &egui::epaint::TextShape| {
+                (t.galley.job.sections.iter()).any(|s| s.format.color.a() > 0)
+            };
+            (out.shapes.into_iter())
+                .filter_map(|s| match s.shape {
+                    egui::Shape::Text(t) if seen(&t) => Some(t.galley),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        for align in 0..3 {
+            let lk = Look {
+                valign: 0,
+                align,
+                ..Look::default()
+            };
+            let r = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(400.0, 400.0));
+            for (name, lines) in [
+                (
+                    "plain",
+                    galleys(&|p| crate::display::draw(p, &field, &lk, r, Some(text), false)),
+                ),
+                ("value", galleys(&|p| lk.paint_value(p, r, &value))),
+                ("label", galleys(&|p| lk.paint_label(p, r, text))),
+            ] {
+                let mut after = Vec::new();
+                for row in lines.iter().flat_map(|g| &g.rows) {
+                    let start = row.glyphs[0].pos.x;
+                    for two in row.glyphs.windows(2).filter(|two| two[0].chr == '\t') {
+                        assert!((two[0].max_x() - two[1].pos.x).abs() < 0.1, "{name}");
+                        after.push(two[1].pos.x - start);
+                    }
+                }
+                let stops = [36.0, 108.0, 72.0, 36.0];
+                assert_eq!(after.len(), stops.len(), "{name}");
+                for (x, stop) in after.iter().zip(stops) {
+                    assert!((-0.1..1.1).contains(&(x - stop)), "{name}: {after:?}");
+                }
+                // No line stands under a gap.
+                for g in &lines {
+                    for s in &g.job.sections {
+                        if g.job.text[s.byte_range.start.0..s.byte_range.end.0] == *"\t" {
+                            assert_eq!(s.format.underline, Stroke::NONE, "{name}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The color behind a tab reaches from the text before it to the text
+    /// after it, whether the gap is wider or narrower than four spaces.
+    #[test]
+    fn a_tabs_gap_is_colored() {
+        use fmstore::styled::{attr, mask};
+        for text in ["ab\tcd", "1234567\te"] {
+            let tab = text.find('\t').unwrap() as u32;
+            let mut value = engine::Styled::plain(text);
+            let mut plain = fmstore::styled::CharStyle::plain(12, [0, 0, 0, 255]);
+            plain.set_mask(0);
+            let mut marked = fmstore::styled::CharStyle::plain(12, [0, 0, 0, 255]);
+            marked.set_mask(mask::HIGHLIGHT);
+            marked.set_attr(attr::HIGHLIGHT, true);
+            value.chars = vec![(0, plain), (tab, marked), (tab + 1, plain)];
+            let lk = Look::default();
+            let r = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(200.0, 40.0));
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                lk.paint_value(ui.painter(), r, &value);
+            });
+            out.textures_delta.clear();
+            let seen = |s: &egui::text::LayoutSection| s.format.color != Color32::TRANSPARENT;
+            let galley = |s: &egui::epaint::ClippedShape| match &s.shape {
+                egui::Shape::Text(t) if t.galley.job.sections.iter().any(seen) => {
+                    Some(t.galley.clone())
+                }
+                _ => None,
+            };
+            let galley = out.shapes.iter().find_map(galley).unwrap();
+            let row = &galley.rows[0].row;
+            let v = &row.visuals;
+            let colored = (v.mesh.vertices.iter())
+                .filter(|p| p.color != lk.color)
+                .map(|p| p.pos.x);
+            let left = colored.clone().fold(f32::INFINITY, f32::min);
+            let right = colored.fold(f32::NEG_INFINITY, f32::max);
+            let gap = &row.glyphs[tab as usize];
+            let after = row.glyphs[tab as usize + 1].pos.x;
+            assert!((left - gap.pos.x).abs() < 2.0, "{text}: {left}");
+            assert!((right - after).abs() < 2.0, "{text}: {right}");
+            // (The letters are drawn over it.)
+            let first = v.mesh.indices[v.glyph_index_start] as usize;
+            assert!(v.glyph_vertex_range.contains(&first), "{text}");
+        }
     }
 
     /// Condensed and extended words of a styled text are 90 % and 110 % as
