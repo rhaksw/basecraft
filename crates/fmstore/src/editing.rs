@@ -240,8 +240,8 @@ pub enum Direction {
     All = 2,
 }
 
-/// Perform Find/Replace's options (SCR-12 §2.1, §2.7); the texts are not
-/// stored (🔸).
+/// Perform Find/Replace's options (SCR-12 §2.1, §2.7). Its texts are the
+/// calculations of the parts `0000` (find) and `0001` (APP-12 v1.4 §2.8).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FindReplace {
     pub dialog: bool,

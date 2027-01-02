@@ -228,6 +228,8 @@ pub const PDF_TO: u16 = 6;
 /// Step 144's flags (§2.1b): `00A0`, with [`HAS_CALC`] when one of the
 /// three formulas is there (the path alone does not set it).
 pub const PDF_FLAGS: u16 = 0x00A0;
+/// Its « Append to existing PDF » (PRN-02 v1.10 §2.1c).
+pub const PDF_APPEND: u16 = 0x0100;
 
 /// PRN-02 v1.5 §2.1b: Print's values under the step node, each a
 /// sequence of tagged blocks ([`print_blocks`]): `87` the page setup

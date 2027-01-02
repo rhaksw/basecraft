@@ -103,6 +103,7 @@ All notable changes to BaseCraft are listed here. The format follows
 - A file used through a data source and left open by a crash is checked before use. A damaged one is not opened, and a message says so.
 - A saved find is no longer lost when you close the file without changing anything else.
 - Edit Saved Finds: Cancel undoes everything done in the window, and long lists scroll.
+- Each account has its own saved finds, as in FileMaker. Those saved with BaseCraft 0.1.6 or older are given to every account.
 - A find made by a script is saved for the table it searched.
 - Finds understand the "…" sign that the operators menu inserts, and English day names.
 - Snapshot links work for files on a network share and keep the sort options. A file that is not on the disk no longer gives a broken link.
@@ -123,6 +124,10 @@ All notable changes to BaseCraft are listed here. The format follows
 - On a Mac and on Linux, a file moved to another folder while it is open is saved where it is now, as FileMaker does. New container files kept outside go beside it; FileMaker leaves them in the old folder, where they are not found again. A file put in the Trash is not followed. Thank you to [@rhaksw](https://github.com/rhaksw) (#161).
 - Save a Copy As and a script's saved files no longer replace a file that is open in another program, and a file renamed while it is open is not opened a second time. Thank you to [@rhaksw](https://github.com/rhaksw) (#163).
 - In a read-only file, New Record, Duplicate Record and the Delete commands are greyed, as in FileMaker. Thank you to [@rhaksw](https://github.com/rhaksw) (#162).
+- Related records are deleted after the record's saved values, not after those still being typed, and a record that was never saved deletes none. Delete Record in an active portal row deletes that row's record.
+- Auto-enter calculations follow changes made to a relationship's match field, to another calculation they read, or to a serial number given on commit.
+- Replace All goes from the insertion point to the last or the first record, by the direction chosen, and All changes everything. The texts of the script step Perform Find/Replace can be edited, and they are kept when the step is copied and pasted.
+- Save Records as PDF can add its pages to an existing file, by script too, and the script editor has the option.
 - After `==`, `*` and `@` in a text field stand for themselves, so an exact mail address can be found. Thank you to [@rhaksw](https://github.com/rhaksw) (#164).
 - Ranges in braces, such as `{2019...2021}`, can be used in date and time finds. Thank you to [@rhaksw](https://github.com/rhaksw) (#165).
 - A text is sorted by its first word: what stands before it, such as a bracket or a dash, no longer counts. Values without any word stand with the empty ones, and values that are no date or number come last. Subtotals, GetSummary and sorts by a value list follow the same rules. Thank you to [@rhaksw](https://github.com/rhaksw) (#166).

@@ -90,7 +90,10 @@ fn replace_all_keeps_the_runs() {
         replace: "x".into(),
         ..Default::default()
     };
-    assert_eq!(replace_all(&mut db, t, &[a, b], &[tf], &q), 3);
+    assert_eq!(
+        replace_all(&mut db, t, &[a, b], &[tf], &q, (&Default::default(), &[])),
+        3
+    );
     assert_eq!(db.styled_rep(t, a, tf, 1), Some(bold("x BAR x", 2..5)));
     assert_eq!(db.styled_rep(t, b, tf, 1), Some(bold("x", 0..1)));
 }

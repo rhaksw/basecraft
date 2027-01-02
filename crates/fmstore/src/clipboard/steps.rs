@@ -15,7 +15,10 @@
 use super::*;
 use crate::accountsteps::{self, AccountAction, AccountStep};
 use crate::copies::CopyKind;
-use crate::editing::{UNDO_REDO, UndoAction};
+use crate::editing::{
+    Direction, FindReplace, FindReplaceOp, PERFORM_FIND_REPLACE, UNDO_REDO, UndoAction,
+    find_replace_of, perform_find_replace,
+};
 use crate::occurrences::{DataSource, SourcePath, read_sources};
 use crate::odbcimport as odbc;
 use crate::pdfsteps::{APPEND_TO_PDF, CLOSE_PDF, OPEN_PDF, PRINT_PDF};
@@ -89,6 +92,9 @@ const DIALOG_STEPS: [u16; 15] = [
     scripts::INSERT_FROM_URL,
     PRINT_PDF,
 ];
+/// Perform Find/Replace's operations and directions, by their stored number.
+const FIND_OPS: [&str; 4] = ["FindNext", "ReplaceAndFind", "Replace", "ReplaceAll"];
+const FIND_DIRECTIONS: [&str; 3] = ["Forward", "Backward", "All"];
 /// Root key 139 of a PDF step: from a file (0) or a target (1).
 const PDF_FROM_KEY: [u8; 2] = [0x00, 0x0B];
 /// Insert from URL's bits (flags, then `param2`), and its cURL options.
@@ -276,6 +282,24 @@ impl Src<'_> {
                     UndoAction::Toggle => "Toggle",
                 };
                 w.empty("UndoRedo", at!["value" => v]);
+            }
+            // APP-12 v1.4 §2.8.
+            PERFORM_FIND_REPLACE => {
+                state(w, "NoInteract", flag(scripts::NO_DIALOG));
+                state(w, "DisableStepCollapsed", false);
+                let o = find_replace_of(s);
+                let only = |one: bool| if one { "Current" } else { "All" };
+                let a = at![
+                    "MatchWholeWords" => tf(o.whole_words),
+                    "MatchCase" => tf(o.match_case),
+                    "WithinOptions" => only(o.current_field),
+                    "AcrossOptions" => only(o.current_record),
+                    "direction" => FIND_DIRECTIONS[o.direction as usize],
+                    "type" => FIND_OPS[o.op as usize]
+                ];
+                w.empty("FindReplaceOperation", a);
+                calc(w, "FindCalc", 0);
+                calc(w, "ReplaceCalc", 1);
             }
             scripts::INSTALL_MENU_SET => {
                 state(w, "UseAsFileDefault", flag(scripts::USE_AS_FILE_DEFAULT));
@@ -612,6 +636,7 @@ fn known(code: u16) -> &'static [&'static str] {
         ],
         scripts::PRINT => &["Restore", "PrintSettings"],
         UNDO_REDO => &["UndoRedo"],
+        PERFORM_FIND_REPLACE => &["FindReplaceOperation", "FindCalc", "ReplaceCalc"],
         EXPORT_FIELD => &["CreateDirectories", "AutoOpen", "CreateEmail"],
         scripts::GO_TO_RELATED_RECORD => &["ShowInNewWindow", "NewWndStyles"],
         scripts::NEW_WINDOW => &["NewWndStyles"],
@@ -638,6 +663,7 @@ fn known(code: u16) -> &'static [&'static str] {
             "UseFieldNames",
         ],
         scripts::SAVE_RECORDS_AS_PDF => &[
+            "Option",
             "Restore",
             "CreateDirectories",
             "AutoOpen",
@@ -880,6 +906,41 @@ impl Paster<'_> {
                 };
                 let made = crate::editing::undo_redo(action);
                 (flags, param) = (made.flags, Some(made.param));
+            }
+            PERFORM_FIND_REPLACE => {
+                let o = kid(e, "FindReplaceOperation");
+                let get = |a: &str| o.and_then(|o| o.attr(a)).unwrap_or_default();
+                let made = perform_find_replace(&FindReplace {
+                    dialog: true, // `NoInteract`: above.
+                    op: match get("type") {
+                        "ReplaceAndFind" => FindReplaceOp::ReplaceAndFind,
+                        "Replace" => FindReplaceOp::Replace,
+                        "ReplaceAll" => FindReplaceOp::ReplaceAll,
+                        _ => FindReplaceOp::FindNext,
+                    },
+                    direction: match get("direction") {
+                        "Backward" => Direction::Backward,
+                        "All" => Direction::All,
+                        _ => Direction::Forward,
+                    },
+                    match_case: is_true(o, "MatchCase"),
+                    whole_words: is_true(o, "MatchWholeWords"),
+                    current_field: get("WithinOptions") == "Current",
+                    current_record: get("AcrossOptions") == "Current",
+                });
+                if bare || o.is_some() {
+                    for (n, p) in made.parts {
+                        s.parts.entry(n).or_default().k03 = p.k03;
+                    }
+                }
+                for (n, tag) in [(0, "FindCalc"), (1, "ReplaceCalc")] {
+                    let c = kid(e, tag).and_then(|x| kid(x, "Calculation"));
+                    if let Some(c) = c.map(Element::text).filter(|c| !c.is_empty())
+                        && let Some(c) = self.compile(&c, CalcSite::Step, what)
+                    {
+                        s.parts.entry(n).or_default().calc = Some(c);
+                    }
+                }
             }
             scripts::INSTALL_MENU_SET => {
                 flags |= scripts::install_menu_set().flags

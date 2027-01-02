@@ -66,6 +66,8 @@ fn replace_all_leaves_what_it_may_not_change() {
     let f = tables.iter_mut().find(|x| x.id == t).unwrap();
     let f = f.fields.iter_mut().find(|f| f.id == nom).unwrap();
     f.def.options[10] |= 1;
+    // (Forward goes from the current record.)
+    app.current.insert(o, 0);
     all(app, "3", "9", false);
     assert_eq!(values(&h, "Bills", "Nom"), ["X1", "B2", "X3"]);
     assert_eq!(values(&h, "Bills", "Ville"), ["V9", "V2", "V1"]);

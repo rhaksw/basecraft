@@ -84,18 +84,91 @@ impl FindReplace {
         out
     }
 
-    /// `text` with every match replaced, and the number of matches.
-    pub fn replace_in(&self, text: &str) -> (String, usize) {
-        let m = self.matches(text);
+    /// `text` with the matches `at` replaced.
+    fn replace_at(&self, text: &str, at: &[Range<usize>]) -> String {
         let mut out = String::with_capacity(text.len());
         let mut last = 0;
-        for r in &m {
+        for r in at {
             out.push_str(&text[last..r.start]);
             out.push_str(&self.replace);
             last = r.end;
         }
         out.push_str(&text[last..]);
-        (out, m.len())
+        out
+    }
+}
+
+/// What Replace All reaches (APP-12 §2.7, R12 to R18): from the insertion
+/// point `from`, its `pos` among the records, to the last record or back to
+/// the first one. Everything with [`Direction::All`], or without a point.
+#[derive(Debug, Clone, Default)]
+pub struct Reach {
+    pub dir: Direction,
+    pub from: Option<Hit>,
+}
+
+impl Reach {
+    /// From the insertion point `caret`, in one of `fields`; without it,
+    /// from the current record, at `pos`, whole (§2.8, R25 to R27).
+    pub fn new(dir: Direction, pos: usize, fields: &[u32], caret: Option<Hit>) -> Self {
+        let caret = caret.filter(|h| h.pos == pos && fields.contains(&h.field));
+        let edge = |field, at| Hit {
+            pos,
+            field,
+            range: at..at,
+        };
+        let whole = || match dir {
+            Direction::Backward => edge(u32::MAX, usize::MAX),
+            _ => edge(fields.first().copied().unwrap_or_default(), 0),
+        };
+        let from = Some(caret.unwrap_or_else(whole));
+        Reach { dir, from }
+    }
+
+    /// Those of `records` it reaches.
+    pub fn records<'a>(&self, records: &'a [usize]) -> &'a [usize] {
+        let part = match (self.dir, &self.from) {
+            (Direction::Forward, Some(h)) => records.get(h.pos..),
+            (Direction::Backward, Some(h)) => records.get(..=h.pos),
+            _ => None,
+        };
+        part.unwrap_or(records)
+    }
+
+    /// Whether it reaches the match `range` of `field` in `record`, one of
+    /// [`Self::records`] of `all`; `fields`: in their order.
+    fn has(
+        &self,
+        all: &[usize],
+        record: usize,
+        fields: &[u32],
+        field: u32,
+        range: &Range<usize>,
+    ) -> bool {
+        let Some(h) = self
+            .from
+            .as_ref()
+            .filter(|h| all.get(h.pos) == Some(&record))
+        else {
+            return true;
+        };
+        let place = |f: u32| fields.iter().position(|x| *x == f).unwrap_or(fields.len());
+        let (at, own) = (place(field), place(h.field));
+        match self.dir {
+            Direction::All => true,
+            Direction::Forward => at > own || at == own && range.start >= h.range.start,
+            Direction::Backward => at < own || at == own && range.end <= h.range.end,
+        }
+    }
+
+    /// The place, among `n` records, of the one current once all is replaced:
+    /// the last one of the direction (§2.8, R29 to R32), changed or not.
+    pub fn end(&self, n: usize) -> Option<usize> {
+        match self.dir {
+            Direction::Forward => n.checked_sub(1),
+            Direction::Backward => Some(0),
+            Direction::All => self.from.as_ref().map(|h| h.pos),
+        }
     }
 }
 
@@ -114,17 +187,20 @@ pub fn takes_serials(db: &Database, table: u32, field: u32) -> bool {
 }
 
 /// How many fields of `records` Replace All leaves with a match because
-/// they are set to prohibit their modification (APP-D2 R13).
+/// they are set to prohibit their modification (APP-D2 R13). `records` and
+/// `reach` are as for [`replace_all`].
 pub fn prohibited_hits(
     db: &Database,
     table: u32,
     records: &[usize],
     fields: &[u32],
     fr: &FindReplace,
+    (reach, all): (&Reach, &[usize]),
 ) -> usize {
-    let mut fields = fields.to_vec();
-    fields.retain(|f| db.entry_prohibited(table, *f));
-    let hits = hits(db, table, records, &fields, fr);
+    let mut fixed = fields.to_vec();
+    fixed.retain(|f| db.entry_prohibited(table, *f));
+    let mut hits = hits(db, table, records, &fixed, fr);
+    hits.retain(|h| reach.has(all, records[h.pos], fields, h.field, &h.range));
     let mut at: Vec<(usize, u32)> = hits.iter().map(|h| (h.pos, h.field)).collect();
     at.dedup();
     at.len()
@@ -339,19 +415,21 @@ fn restyle(
     t.set_styled(record, key, Some(s));
 }
 
-/// Replace All over `records`: returns the number of replacements. The
-/// fields set to prohibit their modification are left alone
-/// ([`prohibited_hits`]).
+/// Replace All over `records`, those of [`Reach::records`] of the records
+/// `all` that can be changed: returns the number of replacements. The fields set to prohibit their modification are left
+/// alone ([`prohibited_hits`]).
 pub fn replace_all(
     db: &mut Database,
     table: u32,
     records: &[usize],
     fields: &[u32],
     fr: &FindReplace,
+    (reach, all): (&Reach, &[usize]),
 ) -> usize {
     if db.foreign(table).is_some() {
         return 0;
     }
+    let order = fields;
     let mut fields = searchable(db, table, fields);
     fields.retain(|f| !db.entry_prohibited(table, *f));
     let mut n = 0;
@@ -365,7 +443,9 @@ pub fn replace_all(
             }
             let was = stored(db, table, r, f);
             let text = db.edit_text(table, f, was);
-            let (new, k) = fr.replace_in(&text);
+            let mut hits = fr.matches(&text);
+            hits.retain(|h| reach.has(all, r, order, f, h));
+            let (new, k) = (fr.replace_at(&text, &hits), hits.len());
             if k == 0 {
                 continue;
             }
@@ -377,7 +457,7 @@ pub fn replace_all(
                 n += k;
                 changes.push((f, new));
                 if same {
-                    styled.push((f, fr.matches(&text)));
+                    styled.push((f, hits));
                 }
             }
         }
@@ -617,7 +697,8 @@ mod tests {
         assert_eq!(f.matches("Rome, rome, Romeo"), vec![6..10]);
         assert_eq!(fr("aa", "").matches("aaaa"), vec![0..2, 2..4]);
         assert_eq!(fr("é", "").matches("ÉTÉ"), vec![0..2, 3..5]);
-        assert_eq!(fr("o", "0").replace_in("foo bar"), ("f00 bar".into(), 2));
+        let q = fr("o", "0");
+        assert_eq!(q.replace_at("foo bar", &q.matches("foo bar")), "f00 bar");
     }
 
     #[test]
@@ -651,11 +732,14 @@ mod tests {
         assert!(!replace_hit(&mut db, T, &recs, &q, &h));
         assert_eq!(db.value(T, 0, CITY).to_text(), "Milan");
         // Replace All over the found set (records 2 and 4 still say Rome).
-        assert_eq!(replace_all(&mut db, T, &recs, &fields, &q), 2);
+        let all = Reach::default();
+        let n = replace_all(&mut db, T, &recs, &fields, &q, (&all, &recs));
+        assert_eq!(n, 2);
         assert_eq!(db.value(T, 4, CITY).to_text(), "Milan");
         // Current record only.
         let q = fr("line", "row");
-        assert_eq!(replace_all(&mut db, T, &[0], &fields, &q), 2);
+        let n = replace_all(&mut db, T, &[0], &fields, &q, (&all, &[0]));
+        assert_eq!(n, 2);
         assert_eq!(db.value(T, 0, NOTE).to_text(), "row 1\rrow 2");
     }
 

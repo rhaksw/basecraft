@@ -1249,7 +1249,10 @@ pub(crate) mod tests {
             replace: "x".into(),
             ..Default::default()
         };
-        assert_eq!(replace_all(&mut db, T, &all, &[CITY], &fr), 0);
+        assert_eq!(
+            replace_all(&mut db, T, &all, &[CITY], &fr, (&Default::default(), &all)),
+            0
+        );
         let hit = Hit {
             pos: 0,
             field: CITY,

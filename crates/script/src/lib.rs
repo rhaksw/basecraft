@@ -4153,6 +4153,7 @@ impl Engine {
                     return Err(error::UNAVAILABLE);
                 }
                 let active = host.window().field;
+                let caret = host.window().selection;
                 self.commit(host)?;
                 let p = &s.raw_params;
                 let find = match p.calc(0) {
@@ -4222,12 +4223,34 @@ impl Engine {
                     if let Some(x) = self.confirm(dialog, &question, "OK", ask) {
                         return Ok(x);
                     }
-                    let (free, held): (Vec<usize>, Vec<usize>) =
-                        (records.into_iter()).partition(|&r| self.free(host, table, &[r]).is_ok());
+                    // APP-12 §2.7: from the insertion point on.
+                    let pos = if current_only { 0 } else { w.current };
+                    let from = active.filter(|f| f.to == to).and_then(|f| {
+                        let r = *records.get(pos)?;
+                        let text = engine::replace::text_of(host.db(), table, r, f.field, false);
+                        let at =
+                            |n: usize| text.char_indices().nth(n).map_or(text.len(), |(b, _)| b);
+                        Some(Hit {
+                            pos,
+                            field: f.field,
+                            range: at(caret.0)..at(caret.0 + caret.1),
+                        })
+                    });
+                    let reach = engine::replace::Reach::new(dir, pos, &fields, from);
+                    let (free, held): (Vec<usize>, Vec<usize>) = (reach.records(&records).iter())
+                        .partition(|&&r| self.free(host, table, &[r]).is_ok());
                     let db = host.db();
-                    let left = engine::replace::prohibited_hits(db, table, &free, &fields, &q);
-                    engine::replace::replace_all(db, table, &free, &fields, &q);
-                    if !engine::replace::hits(db, table, &held, &fields, &q).is_empty() {
+                    let by = (&reach, &records[..]);
+                    let left = engine::replace::prohibited_hits(db, table, &free, &fields, &q, by);
+                    let n = engine::replace::replace_all(db, table, &free, &fields, &q, by);
+                    let locked = !engine::replace::hits(db, table, &held, &fields, &q).is_empty();
+                    if n > 0
+                        && !current_only
+                        && let Some(at) = reach.end(records.len())
+                    {
+                        host.window().current = at;
+                    }
+                    if locked {
                         return Err(error::LOCKED_LEFT);
                     }
                     if left > 0 {

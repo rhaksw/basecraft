@@ -817,6 +817,7 @@ impl Src<'_> {
         use scr24::*;
         for (tag, on) in [
             ("NoInteract", s.flags & scripts::NO_DIALOG),
+            ("Option", s.flags & scripts::PDF_APPEND),
             ("CreateDirectories", s.flags & CREATE_FOLDERS),
             ("Restore", s.param2 & scripts::RESTORE_PARAM),
             ("AutoOpen", s.param2 & AUTO_OPEN),
@@ -2122,6 +2123,9 @@ impl<'a> Paster<'a> {
                 }
                 if is_true(kid(e, "CreateDirectories"), "state") {
                     s.flags |= scr24::CREATE_FOLDERS;
+                }
+                if is_true(kid(e, "Option"), "state") {
+                    s.flags |= scripts::PDF_APPEND;
                 }
             }
         }

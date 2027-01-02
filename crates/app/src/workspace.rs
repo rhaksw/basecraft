@@ -3742,9 +3742,8 @@ pub(crate) fn tw(key: &'static str) -> &'static str {
         "Current field" => "Rubrique active",
         "Match case" => "Respecter la casse",
         "Match whole words only" => "Mots entiers uniquement",
-        "The find and replace texts are kept as stored." => {
-            "Les textes à rechercher et de remplacement restent tels quels."
-        }
+        "Find what:" => "Rechercher :",
+        "Replace with:" => "Remplacer par :",
         "Records being browsed" => "Enregistrements parcourus",
         "Blank record, as formatted" => "Enregistrement vide, tel que formaté",
         "Blank record, with boxes" => "Enregistrement vide, avec cadres",
@@ -3802,6 +3801,7 @@ pub(crate) fn tw(key: &'static str) -> &'static str {
         "Label:" => "Label :",
         "target" => "cible",
         "Use password character (*)" => "Util. car. attrib. au mot de passe (•)",
+        "Append to existing PDF" => "Ajouter au PDF existant",
         "Automatically open" => "Ouvrir automatiquement",
         "Current file only" => "Fichier actif uniquement",
         "Show" => "Afficher",
@@ -4205,7 +4205,7 @@ fn shape(step: u16) -> Option<Shape> {
         128 => Shape {
             flags: &[DIALOG],
             keys: FIND_REPLACE,
-            note: Some("The find and replace texts are kept as stored."),
+            calcs: &[(0, "Find what:"), (1, "Replace with:")],
             ..s
         },
         // Accounts (SCR-18 §2.3). 🔸 Where the passwords go is not known.
@@ -4539,7 +4539,12 @@ fn shape(step: u16) -> Option<Shape> {
                 (5, "Blank record, underlined"),
                 (6, "Blank record, placeholder text"),
             ],
-            flags: &[DIALOG, FOLDERS],
+            flags: &[
+                DIALOG,
+                (0x100, "Append to existing PDF", false),
+                FOLDERS,
+                AUTO_OPEN,
+            ],
             keys: &[Key {
                 param: 1,
                 label: "All pages",

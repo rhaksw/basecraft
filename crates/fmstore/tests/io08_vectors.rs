@@ -1766,6 +1766,80 @@ fn formula(e: &Element, tag: &str) -> Option<String> {
         .map(Element::text)
 }
 
+/// APP-12 v1.4 §2.8, R21 to R24: Perform Find/Replace's options and texts
+/// as FileMaker copies them, and where they are stored.
+#[test]
+fn a_find_replace_step_keeps_its_options_and_texts() {
+    let fx = fixture();
+    let types = ["FindNext", "ReplaceAndFind", "Replace", "ReplaceAll"];
+    for (i, kind) in types.into_iter().enumerate() {
+        let way = ["Forward", "Backward", "All"][i % 3];
+        let (within, across) = [("All", "Current"), ("Current", "All")][i % 2];
+        let (word, case) = [("True", "False"), ("False", "True")][i % 2];
+        let texts = i != 2;
+        let calc = |tag: &str, c: &str| match texts {
+            true => format!("<{tag}><Calculation><![CDATA[{c}]]></Calculation></{tag}>"),
+            false => String::new(),
+        };
+        let xml = format!(
+            r#"<Step enable="True" id="128" name="Perform Find/Replace"><NoInteract state="True"/><DisableStepCollapsed state="False"/><FindReplaceOperation MatchWholeWords="{word}" MatchCase="{case}" WithinOptions="{within}" AcrossOptions="{across}" direction="{way}" type="{kind}"/>{}{}</Step>"#,
+            calc("FindCalc", "\"x1\""),
+            calc("ReplaceCalc", "\"y1\""),
+        );
+        let (st, e) = step_round_trip(&fx, &xml);
+        assert_eq!(st.flags, if texts { 0x4080 } else { 0x0080 }, "{kind}");
+        let k03 = |n: u16| st.parts[&n].k03.clone().unwrap();
+        assert_eq!(k03(0), [0, 0, 0, i as u8]);
+        assert_eq!(k03(1), [0, 0, 0, (i % 3) as u8]);
+        assert_eq!(k03(2), [0, 0, 0, u8::from(across == "Current")]);
+        assert_eq!(k03(3), [0, 0, 0, u8::from(within == "Current")]);
+        assert_eq!(k03(4), [u8::from(case == "True")]);
+        assert_eq!(k03(5), [u8::from(word == "True")]);
+        let o = find(&e, "FindReplaceOperation").unwrap();
+        let got = [
+            "MatchWholeWords",
+            "MatchCase",
+            "WithinOptions",
+            "AcrossOptions",
+        ];
+        assert_eq!(
+            got.map(|a| o.attr(a).unwrap()),
+            [word, case, within, across]
+        );
+        assert_eq!(
+            (o.attr("direction"), o.attr("type")),
+            (Some(way), Some(kind))
+        );
+        let text = |c: &str| texts.then(|| c.to_string());
+        assert_eq!(formula(&e, "FindCalc"), text("\"x1\""));
+        assert_eq!(formula(&e, "ReplaceCalc"), text("\"y1\""));
+    }
+}
+
+/// PRN-02 v1.10 §2.1c, F36 to F39: « Append to existing PDF » is `<Option>`
+/// and flag `0100`; opening the file, `2000` of the bytes before.
+#[test]
+fn a_pdf_step_keeps_append_and_open() {
+    let fx = fixture();
+    for (append, open, bytes) in [
+        ("True", "False", [0, 0, 1]),
+        ("False", "False", [0, 0, 0]),
+        ("True", "True", [0x20, 0, 1]),
+        ("False", "True", [0x20, 0, 0]),
+    ] {
+        let more = format!(r#"<Option state="{append}"/><AutoOpen state="{open}"/>"#);
+        let body = r#"<Pages AllPages="True"/>"#;
+        let xml = step144(body).replacen("<Restore", &(more + "<Restore"), 1);
+        let (st, e) = step_round_trip(&fx, &xml);
+        let rec = ok(fmstore::scripts::encode_step(&st));
+        // (Bit `02` of byte 24: Restore.)
+        assert_eq!([rec[24] & 0xFD, rec[25], rec[26]], bytes, "{append} {open}");
+        for (tag, on) in [("Option", append), ("AutoOpen", open)] {
+            assert_eq!(find(&e, tag).and_then(|x| x.attr("state")), Some(on));
+        }
+    }
+}
+
 /// PRN-02 v1.5 §2.1b, F25, F26: Save Records as PDF's page numbering.
 /// The path in part `0000` key `82`, « Toutes les pages » in part `0001`
 /// key `03`, *NumberFrom* / *From* / *To* in parts `0004`–`0006` (none

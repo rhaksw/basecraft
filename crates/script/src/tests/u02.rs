@@ -305,6 +305,8 @@ fn find_replace_changes_only_what_it_may() {
     assert_eq!(column(&h, NAME), was);
     assert_eq!(one(&mut h, &all("Paris", "Nice")), 2036);
     assert_eq!(column(&h, CITY), ["Paris", "Oslo", "Rome", "Nice"]);
+    // (The last record reached is the current one.)
+    assert_eq!(std::mem::take(&mut h.win.current), 3);
     assert_eq!(one(&mut h, &find_replace("Ann", "x", 2, 0)), 301);
     assert_eq!(column(&h, NAME), was);
 
@@ -317,6 +319,7 @@ fn find_replace_changes_only_what_it_may() {
     assert_eq!(one(&mut h, &all("o", "0")), 2038);
     assert_eq!(column(&h, NAME), was);
     assert_eq!(column(&h, CITY), ["Paris", "0sl0", "R0me", "Paris"]);
+    h.win.current = 0;
     assert_eq!(one(&mut h, &find_replace("Ann", "x", 2, 0)), 201);
     assert_eq!(column(&h, NAME), was);
 }
@@ -398,9 +401,10 @@ fn text_steps_leave_the_file_of_a_container() {
     assert_eq!(held(&h, 1, PIC2), "");
 }
 
-/// « Append to existing PDF » is not done: the file there is not replaced.
+/// PRN-02 §2.1c, F40, F41: « Append to existing PDF » is asked of the app,
+/// whether the file is there or not.
 #[test]
-fn a_pdf_to_append_to_is_not_replaced() {
+fn a_pdf_is_appended_to_by_script() {
     let mut h = host("u02-pdf");
     let dir = h.disk.folder.clone().unwrap();
     let s = |o| {
@@ -417,9 +421,11 @@ fn a_pdf_to_append_to_is_not_replaced() {
     assert_eq!(run(&mut e, &mut h, s(0x100)), 0);
     assert_eq!(h.ui.len(), 1);
     std::fs::write(dir.join("a.pdf"), "old").unwrap();
-    assert_eq!(run(&mut e, &mut h, s(0x100)), 3);
-    assert_eq!(h.ui.len(), 1);
+    assert_eq!(run(&mut e, &mut h, s(0x100)), 0);
     assert_eq!(run(&mut e, &mut h, s(0)), 0);
+    let append = |r: &UiRequest| matches!(r, UiRequest::SavePdf { append: true, .. });
+    let asked: Vec<bool> = h.ui.iter().map(append).collect();
+    assert_eq!(asked, [true, true, false]);
 }
 
 /// SCR-D2 R1: 9 for an account that may delete every record but has not
@@ -442,4 +448,32 @@ fn truncate_table_needs_full_access() {
     s.raw[6..10].copy_from_slice(&[3, 2, 0x80, (T - 128) as u8]);
     assert_eq!(one(&mut h, &s), 9);
     assert_eq!(h.db.tables[0].records.len(), 4);
+}
+
+/// APP-12 §2.7, R15 to R18: Replace All goes from the insertion point to
+/// the end or to the beginning; the last record reached is then current.
+#[test]
+fn replace_all_goes_from_the_insertion_point() {
+    // Forward, backward, all: the records changed, the current one after.
+    for (dir, changed, current) in [(0, 2..4, 3), (1, 0..2, 0), (2, 0..4, 1)] {
+        let mut h = album();
+        for r in 0..4 {
+            h.db.set_values(T, r, &[(NAME, "a".into())]);
+        }
+        h.win.current = 1;
+        // The cursor after the record's "a".
+        let to = StepParams::GoToField {
+            field: Some(field(NAME)),
+            select: false,
+        };
+        let enter = step(id::GO_TO_FIELD, to);
+        assert_eq!(one(&mut h, &enter), 0);
+        let mut s = find_replace("a", "b", 3, NO_DIALOG);
+        set_byte(&mut s, 1, dir);
+        assert_eq!(one(&mut h, &s), 0);
+        let want: Vec<_> = (0..4)
+            .map(|r| if changed.contains(&r) { "b" } else { "a" }.to_string())
+            .collect();
+        assert_eq!((column(&h, NAME), h.win.current), (want, current), "{dir}");
+    }
 }

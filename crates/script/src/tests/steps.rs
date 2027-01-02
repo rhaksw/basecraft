@@ -1603,6 +1603,16 @@ fn save_as_pdf_passes_its_source() {
             }))
         );
     }
+    // §2.1c (F36): flag `0100` adds to the file there.
+    let s = rawp(sid::SAVE_AS_PDF, &[], 0x1A0, 2);
+    let mut e = Engine::new(vec![script(1, vec![s])]);
+    let mut run = e.start(&mut h, 1, None);
+    let Status::Suspended(Suspend::Ui(UiRequest::SavePdf { append, .. })) =
+        run.resume(&mut e, &mut h, Answer::Start)
+    else {
+        panic!("no PDF")
+    };
+    assert!(append);
 }
 
 /// PRN-02 v1.5 §2.1b (F25, F26): Save Records as PDF evaluates

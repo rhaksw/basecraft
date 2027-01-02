@@ -3364,25 +3364,35 @@ impl App {
             return;
         }
         // APP-D2 R14: Replace All leaves the records another window has open.
+        let at = if st.current_only { 0 } else { pos };
+        let reach = engine::replace::Reach::new(st.dir, at, &fields, sel.clone());
         let held = match act {
-            3 => self.held_elsewhere(t0, &records),
+            3 => self.held_elsewhere(t0, reach.records(&records)),
             _ => Vec::new(),
         };
         let Some(d) = self.doc.as_mut() else { return };
         let db = &mut d.db;
         if act == 3 {
-            let free: Vec<usize> = (records.iter().copied())
+            let free: Vec<usize> = (reach.records(&records).iter().copied())
                 .filter(|r| !held.contains(r))
                 .collect();
+            let by = (&reach, &records[..]);
             let hits = engine::replace::hits(db, t0, &held, &fields, &st.q);
             let locked: std::collections::BTreeSet<usize> = hits.iter().map(|h| h.pos).collect();
-            let fixed = engine::replace::prohibited_hits(db, t0, &free, &fields, &st.q);
-            let n = engine::replace::replace_all(db, t0, &free, &fields, &st.q);
+            let fixed = engine::replace::prohibited_hits(db, t0, &free, &fields, &st.q, by);
+            let n = engine::replace::replace_all(db, t0, &free, &fields, &st.q, by);
             if !locked.is_empty() || fixed > 0 {
                 let msg = replace_all_skipped(locked.len(), fixed);
                 self.messages.push((String::new(), msg));
             }
             self.dirty |= n > 0;
+            // APP-12 v1.4 §2.8, R29, R30.
+            if n > 0
+                && !st.current_only
+                && let Some(at) = reach.end(records.len())
+            {
+                self.current.insert(o, at);
+            }
             st.status = if i18n::french() {
                 format!("{n} occurrence(s) remplacée(s).")
             } else {
@@ -5328,8 +5338,13 @@ fn replace_all_question(st: &FindDialog) -> String {
         Direction::Backward => "Backward",
         Direction::All => "All",
     };
-    let opts = [fields, records, "current layout", dir]
-        .map(|s| lower(t(s)))
+    // (Here « Toutes » is « bouclage »: APP-12 §2.7.)
+    let dir = match st.dir {
+        Direction::All if i18n::french() => "bouclage",
+        _ => t(dir),
+    };
+    let opts = [t(fields), t(records), t("current layout"), dir]
+        .map(lower)
         .join(", ");
     let (f, r) = (&st.q.find, &st.q.replace);
     if i18n::french() {

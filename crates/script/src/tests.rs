@@ -1550,6 +1550,8 @@ fn script_steps_run_lookups() {
         0,
     );
     set_byte(&mut fr, 0, 3);
+    // (« All »: the insertion point is after the first number.)
+    set_byte(&mut fr, 1, 2);
     set_byte(&mut fr, 5, 1);
     assert_eq!(e.run_step(&mut h, &fr).last_error, 0);
     let ids: Vec<String> = h

@@ -229,7 +229,17 @@ fn nothing_writes_the_other_file() {
         replace: "4".into(),
         ..Default::default()
     };
-    assert_eq!(replace_all(db, ext, &[0, 1, 2, 3], &[amount], &fr), 0);
+    assert_eq!(
+        replace_all(
+            db,
+            ext,
+            &[0, 1, 2, 3],
+            &[amount],
+            &fr,
+            (&Default::default(), &[])
+        ),
+        0
+    );
     let opts = engine::import::Options {
         mapping: engine::import::Mapping::ByOrder(vec!["Amount".into()]),
         ..Default::default()

@@ -927,22 +927,12 @@ impl Engine {
                 let save = |path| UiRequest::SavePdf {
                     path,
                     dialog,
-                    // ponytail: « Append to existing PDF » is not done: below.
-                    append: false,
+                    // PRN-02 §2.1c, F36 to F41.
+                    append: o & 0x100 != 0,
                     source: s.arg,
                     first_page,
                     pages,
                 };
-                // 🔸 Flag `0100` is that option (XML-D1 R26, not seen in a
-                // file yet; nor is this error): the pages of a file that is
-                // there are not replaced.
-                if !dialog
-                    && o & 0x100 != 0
-                    && let Some(path) = self.paths(frame, s).first()
-                    && host.file_stat(path)?.is_some()
-                {
-                    return Err(error::UNAVAILABLE);
-                }
                 match dialog {
                     true => ui(save(None)),
                     false => self.output(host, frame, s, save),

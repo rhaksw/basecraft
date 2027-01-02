@@ -141,7 +141,10 @@ fn no_path_stores_another_value() {
                 ..Default::default()
             };
             let half = q("5", &format!("{sep}5"));
-            assert_eq!(replace::replace_all(&mut db, t, &[r], &[n], &half), 1);
+            assert_eq!(
+                replace::replace_all(&mut db, t, &[r], &[n], &half, (&Default::default(), &[])),
+                1
+            );
             assert_eq!(db.value(t, r, n).plain_ref(), &number("1.5"), "{who}");
             let find = q(&format!("1{sep}5"), "2");
             let hit = replace::find_next(&db, t, &[r], &[n], &find, None, Default::default());
