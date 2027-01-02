@@ -1435,7 +1435,7 @@ impl<'c> Eval<'c> {
         };
         let mut idx: Vec<usize> = (0..vals.len()).collect();
         if t == 1 {
-            let keys: Vec<_> = vals.iter().map(|v| collate::key(v, lang)).collect();
+            let keys: Vec<_> = vals.iter().map(|v| fmcollate::order_key(lang, v)).collect();
             idx.sort_by(|&a, &b| ord(keys[a].cmp(&keys[b])));
         } else {
             // Ascending: empties, converted, unconverted; descending:

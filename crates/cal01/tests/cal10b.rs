@@ -72,6 +72,40 @@ fn v102_examples() {
     }
 }
 
+/// `SortValues` puts texts in the order of sorted records, as FileMaker Pro
+/// 26.0.1 on a Mac does. What that order takes for the same stays as it was,
+/// also texts that differ only after their hundredth letter; `UniqueValues`
+/// tells those apart.
+#[test]
+fn values_in_the_order_of_records() {
+    let long = "a".repeat(100);
+    let cases = [
+        (
+            r#"SortValues("Mueller¶Müller¶Muller";1;"German")"#.to_string(),
+            "Müller⏎Mueller⏎Muller⏎".to_string(),
+        ),
+        (
+            r#"SortValues("Aaben¶Åben¶aa¶å";1;"Danish")"#.to_string(),
+            "å⏎aa⏎Åben⏎Aaben⏎".to_string(),
+        ),
+        (
+            r#"SortValues("İzmir¶izmir¶isi";1;"Turkish")"#.to_string(),
+            "isi⏎İzmir⏎izmir⏎".to_string(),
+        ),
+        (
+            format!(r#"SortValues("{long}c¶{long}b¶a")"#),
+            format!("a⏎{long}c⏎{long}b⏎"),
+        ),
+        (
+            format!(r#"UniqueValues("{long}c¶{long}b¶{long}B")"#),
+            format!("{long}c⏎{long}b⏎"),
+        ),
+    ];
+    for (src, want) in cases {
+        assert_eq!(check("fr", &src, &want, "0"), Ok(()), "{src}");
+    }
+}
+
 #[test]
 fn cal10b_vectors() {
     let tsv = include_str!("cal10b.tsv");

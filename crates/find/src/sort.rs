@@ -169,8 +169,11 @@ pub fn from_first_word(lang: Language, raw: &str) -> &str {
     let passed = |c: char| match words::class(c) {
         _ if line_break(c) => false,
         _ if !lang.weighted() => matches!(c, ' ' | '\u{3000}'),
-        // Spaces that join words.
-        None => !matches!(c, '\u{a0}' | '\u{202f}' | '\u{85}'),
+        // Not spaces that join words, nor private or unknown characters.
+        None => !matches!(
+            c,
+            '\u{a0}' | '\u{202f}' | '\u{85}' | '\u{e000}'..='\u{f8ff}' | '\u{1f000}'..
+        ),
         // Symbols such as `★`, but not the emoji blocks.
         Some(class) => class == words::Class::Emoji && c < '\u{1f000}',
     };
@@ -178,10 +181,10 @@ pub fn from_first_word(lang: Language, raw: &str) -> &str {
     if s.starts_with(line_break) { "" } else { s }
 }
 
-/// The sort key (REC-03c) and accent tie-break of a text, or of its part from
-/// the first word on ([`from_first_word`]). Every character of it counts, in the collation's own order
-/// (space < `-` < `@` < `#` < letters). A character the tables do not cover
-/// falls back to *Unicode*.
+/// What belongs to an entry of a value list: the sort key (REC-03c) of a text
+/// and its accents. Every character of it counts, in the collation's own
+/// order (space < `-` < `@` < `#` < letters). A character the tables do not
+/// cover falls back to *Unicode*.
 fn text_val(lang: Language, s: &str) -> Val {
     let key = |s: &str| {
         let k = fmcollate::sort_key(lang, s)
@@ -206,7 +209,7 @@ fn value_of(env: &Env, ty: FieldType, lang: Language, raw: &str) -> Val {
         return Val::Empty;
     }
     match ty {
-        FieldType::Text => text_val(lang, s),
+        FieldType::Text => Val::Value(Scalar::Key(fmcollate::order_key(lang, s)), Vec::new()),
         _ => match env.scalar(ty, raw) {
             Some(v) => Val::Value(v, Vec::new()),
             None => Val::Invalid,
@@ -253,9 +256,9 @@ impl Entries {
 /// What makes a sort group (FND-06 §2.5): two values are in the same group
 /// when they are equal in the sort comparison of their field (§2.2). Text
 /// in Français and *Par défaut*: case ignored, accents counted, and no
-/// expansion (`Straße` ≠ `strasse`: [`fmcollate::sort_key`] expands `ß`
-/// and `æ`, but the accent tie-break marks the expanded letter, so the
-/// pair still differs). *Unicode*: the same code units. Numbers compare
+/// expansion (`Straße` ≠ `strasse`: [`fmcollate::order_key`] expands `ß`
+/// and `æ`, but marks the expanded letter, so the pair still differs), of the
+/// first hundred letters. *Unicode*: the same code units. Numbers compare
 /// by value (`1,5` = `1,50`). Every empty value is one group, and so are
 /// those that belong to one entry of the value list sorted by.
 #[derive(Debug, Clone)]
